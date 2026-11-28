@@ -63,18 +63,29 @@ export function Sidebar({ business, email, demo }: { business: string; email: st
 /** Phones: a slim top bar and a bottom tab bar with the primary action in the middle. */
 export function MobileNav() {
   const active = useActive();
-  const tabs = [NAV[0], NAV[1], null, NAV[2], NAV[4]];
+  const tabs = [NAV[0], NAV[1], null, NAV[2], NAV[3]];
+  const settings = NAV[4];
   return (
     <>
-      <header className="md:hidden sticky top-0 z-30 flex h-12 items-center border-b border-zinc-800 bg-zinc-950/95 px-4 backdrop-blur">
+      <header className="md:hidden sticky top-0 z-30 flex h-12 items-center justify-between border-b border-zinc-800 bg-zinc-950/95 px-4 backdrop-blur">
         <Link href="/dashboard" className="flex items-center gap-2"><LogoMark size={22} /><span className="font-display text-base font-semibold text-zinc-100">InvoiceSnap</span></Link>
+        <Link
+          href={settings.href}
+          aria-label={settings.label}
+          className={cn(
+            "flex h-9 w-9 items-center justify-center rounded-lg transition-colors",
+            active(settings.href) ? "bg-zinc-800/80 text-emerald-400" : "text-zinc-400 hover:bg-zinc-900 hover:text-zinc-100",
+          )}
+        >
+          <Settings size={18} />
+        </Link>
       </header>
       <nav className="md:hidden fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-zinc-800 bg-zinc-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         {tabs.map((t) =>
           t ? (
-            <Link key={t.href} href={t.href} className={cn("flex flex-col items-center gap-0.5 py-2 text-[10px]", active(t.href) ? "text-emerald-400" : "text-zinc-500")}>
+            <Link key={t.href} href={t.href} className={cn("flex min-w-0 flex-col items-center gap-0.5 px-1 py-2 text-[10px]", active(t.href) ? "text-emerald-400" : "text-zinc-500")}>
               <t.icon size={18} />
-              {t.label}
+              <span className="truncate">{t.label}</span>
             </Link>
           ) : (
             <Link key="new" href="/invoices/new" aria-label="New invoice" className="flex items-center justify-center">

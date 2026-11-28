@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { ChevronDown, Loader2, RefreshCw } from "lucide-react";
 import { demoStep } from "@/components/demo/demo-events";
 
 interface Brief { bullets: { text: string; facts: number[] }[]; facts: { id: number; text: string }[]; generated: boolean }
@@ -13,28 +13,73 @@ interface Brief { bullets: { text: string; facts: number[] }[]; facts: { id: num
  */
 export function SummaryPanel({ version }: { version: string }) {
   const [brief, setBrief] = useState<Brief | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [writing, setWriting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let live = true;
-    fetch("/api/ai/brief", { cache: "no-store" }).then((r) => r.json()).then((d) => live && !d.error && setBrief(d)).catch(() => {});
+    (async () => {
+      try {
+        const res = await fetch("/api/ai/brief", { cache: "no-store" });
+        const d = await res.json().catch(() => ({}));
+        if (!live) return;
+        if (!res.ok || d.error) {
+          setLoadError(d.error ?? "Couldn't load the summary.");
+        } else {
+          setLoadError(null);
+          setBrief(d);
+        }
+      } catch {
+        if (live) setLoadError("Couldn't load the summary.");
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
     return () => { live = false; };
-  }, [version]);
+  }, [version, reloadKey]);
 
   async function write() {
     setWriting(true);
     setError(null);
-    const res = await fetch("/api/ai/brief", { method: "POST" });
-    const d = await res.json().catch(() => ({}));
-    setWriting(false);
-    if (!res.ok) return setError(d.error ?? "Couldn't write the summary.");
-    setBrief(d);
-    demoStep("brief");
+    try {
+      const res = await fetch("/api/ai/brief", { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error ?? "Couldn't write the summary.");
+        return;
+      }
+      setBrief(d);
+      demoStep("brief");
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
+    } finally {
+      setWriting(false);
+    }
   }
 
-  if (!brief) return <div className="h-24 animate-pulse rounded-lg bg-zinc-900" />;
+  if (loading && !brief) return <div className="h-24 animate-pulse rounded-lg bg-zinc-900" />;
+  if (!brief) {
+    return (
+      <div className="space-y-2.5 rounded-lg border border-zinc-800 bg-zinc-950 p-3">
+        <p role="alert" className="text-sm text-red-300">{loadError ?? "Couldn't load the summary."}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setLoading(true);
+            setLoadError(null);
+            setReloadKey((k) => k + 1);
+          }}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+        >
+          <RefreshCw size={12} /> Try again
+        </button>
+      </div>
+    );
+  }
   const byId = new Map(brief.facts.map((f) => [f.id, f.text]));
   return (
     <div className="space-y-3">

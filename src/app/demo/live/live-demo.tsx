@@ -60,11 +60,12 @@ export function LiveDemo({ sandbox, expiresAt, daysForwarded }: { sandbox: strin
   const completed = STEPS.filter((s) => done[s.id]).length;
 
   // Guide the eye on phones: switch to the side the current step is about.
-  const [where, setWhere] = useState(step.where);
-  if (step.where !== where) {
-    setWhere(step.where);
-    if (step.where !== "both") setView(step.where);
-  }
+  useEffect(() => {
+    if (step.where === "both") return;
+    const target = step.where;
+    const id = requestAnimationFrame(() => setView(target));
+    return () => cancelAnimationFrame(id);
+  }, [step.where]);
 
   const refreshFrames = () => {
     for (const f of [app.current, phone.current]) f?.contentWindow?.postMessage({ type: "is-demo-refresh" }, window.location.origin);
@@ -211,24 +212,44 @@ function ClaimDialog({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError(null);
-    const res = await fetch("/api/demo/claim", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, email, password }) });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(d.error ?? "Something went wrong.");
+    try {
+      const res = await fetch("/api/demo/claim", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, email, password }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error ?? "Something went wrong.");
+        setSaving(false);
+        return;
+      }
+      window.location.href = "/dashboard";
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
       setSaving(false);
-      return;
     }
-    window.location.href = "/dashboard";
   }
 
-  const input = "h-11 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none";
+  const input = "h-11 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-500 focus:outline-none";
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4" onClick={onClose}>
-      <form onSubmit={submit} onClick={(e) => e.stopPropagation()} className="w-full max-w-sm space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-5">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label="Keep this account"
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm space-y-3 rounded-2xl border border-zinc-800 bg-zinc-950 p-5"
+      >
         <div className="flex items-start justify-between">
           <div>
             <p className="font-semibold text-zinc-100">Keep this account</p>

@@ -3,7 +3,7 @@
 import { use, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { QRCodeSVG } from "qrcode.react";
-import { ArrowLeft, CheckCircle2, Loader2, Smartphone } from "lucide-react";
+import { ArrowLeft, Check, CheckCircle2, Copy, Loader2, Smartphone } from "lucide-react";
 import { formatDay } from "@/lib/dates";
 import { formatCurrency } from "@/lib/utils";
 import { demoStep } from "@/components/demo/demo-events";
@@ -22,20 +22,51 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
   const inDemoPhone = useSearchParams().get("demo") === "phone";
   const [data, setData] = useState<PayData | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [claimError, setClaimError] = useState<string | null>(null);
   const [claiming, setClaiming] = useState(false);
+  const [copiedUpi, setCopiedUpi] = useState(false);
 
   useEffect(() => {
-    fetch(`/api/pay/${id}`).then((r) => r.json()).then((d) => (d.error ? setError(d.error) : setData(d))).catch(() => setError("Couldn't load this invoice."));
+    let live = true;
+    fetch(`/api/pay/${id}`)
+      .then(async (r) => ({ ok: r.ok, d: await r.json().catch(() => ({})) }))
+      .then(({ ok, d }) => {
+        if (!live) return;
+        if (!ok || d.error) setError(d.error ?? "Couldn't load this invoice.");
+        else setData(d);
+      })
+      .catch(() => live && setError("Couldn't load this invoice."));
+    return () => { live = false; };
   }, [id]);
 
   async function claim() {
     setClaiming(true);
-    const res = await fetch(`/api/pay/${id}/claimed`, { method: "POST" });
-    const d = await res.json().catch(() => ({}));
-    setClaiming(false);
-    if (!res.ok) return setError(d.error ?? "Something went wrong. Please try again.");
-    setData((x) => (x ? { ...x, status: "payment_pending" } : x));
-    demoStep("pay");
+    setClaimError(null);
+    try {
+      const res = await fetch(`/api/pay/${id}/claimed`, { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setClaimError(d.error ?? "Something went wrong. Please try again.");
+        return;
+      }
+      setData((x) => (x ? { ...x, status: "payment_pending" } : x));
+      demoStep("pay");
+    } catch {
+      setClaimError("Couldn't reach the server. Please try again.");
+    } finally {
+      setClaiming(false);
+    }
+  }
+
+  async function copyUpi() {
+    if (!data?.upi_id) return;
+    try {
+      await navigator.clipboard.writeText(data.upi_id);
+      setCopiedUpi(true);
+      setTimeout(() => setCopiedUpi(false), 1800);
+    } catch {
+      // Ignore if clipboard permission is unavailable
+    }
   }
 
   const back = inDemoPhone && (
@@ -89,7 +120,16 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
               <div className="flex flex-col items-center gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
                 <p className="text-xs text-zinc-500">Scan with any UPI app</p>
                 <div className="rounded-xl bg-white p-3"><QRCodeSVG value={upi} size={156} /></div>
-                <p className="font-mono text-xs text-zinc-400">{data.upi_id}</p>
+                <button
+                  type="button"
+                  onClick={copyUpi}
+                  aria-label={`Copy UPI ID ${data.upi_id}`}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950 px-3 py-1 font-mono text-xs text-zinc-300 transition-colors hover:border-zinc-700 hover:text-zinc-100"
+                >
+                  <span>{data.upi_id}</span>
+                  {copiedUpi ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} className="text-zinc-500" />}
+                  {copiedUpi && <span className="font-sans text-[11px] text-emerald-400">Copied</span>}
+                </button>
                 <a href={upi} className="flex h-10 w-full items-center justify-center gap-2 rounded-lg border border-zinc-700 text-sm text-zinc-200 hover:bg-zinc-800"><Smartphone size={15} /> Open a UPI app</a>
               </div>
             ) : (
@@ -101,9 +141,12 @@ export default function PayPage({ params }: { params: Promise<{ id: string }> })
                 <p className="mt-0.5 text-xs text-zinc-400">They&apos;ll confirm once the payment shows up.</p>
               </div>
             ) : (
-              <button onClick={claim} disabled={claiming} className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60">
-                {claiming && <Loader2 size={15} className="animate-spin" />} I&apos;ve paid
-              </button>
+              <div className="space-y-2">
+                {claimError && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-center text-sm text-red-300">{claimError}</p>}
+                <button onClick={claim} disabled={claiming} className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60">
+                  {claiming && <Loader2 size={15} className="animate-spin" />} I&apos;ve paid
+                </button>
+              </div>
             )}
           </>
         )}

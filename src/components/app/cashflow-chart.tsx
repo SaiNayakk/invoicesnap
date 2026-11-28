@@ -36,8 +36,26 @@ export function CashflowChart({ weeks }: { weeks: Week[] }) {
         {weeks.map((wk, i) => {
           const cx = i * W + W / 2;
           const active = i === sel;
+          const label = `${i === 0 ? "This week" : `Week of ${formatDay(wk.start)}`}: ${formatCurrency(Math.round(wk.p50))} likely, ${formatCurrency(Math.round(wk.p10))} to ${formatCurrency(Math.round(wk.p90))}`;
           return (
-            <g key={wk.start} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => setHover(i)} className="cursor-pointer">
+            <g
+              key={wk.start}
+              tabIndex={0}
+              role="button"
+              aria-label={label}
+              onMouseEnter={() => setHover(i)}
+              onMouseLeave={() => setHover(null)}
+              onFocus={() => setHover(i)}
+              onBlur={() => setHover(null)}
+              onClick={() => setHover(i)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  setHover(i);
+                }
+              }}
+              className="cursor-pointer focus:outline-none"
+            >
               <rect x={i * W} y="0" width={W} height={H + 22} fill="transparent" />
               <rect x={cx - W * 0.28} y={y(wk.p50)} width={W * 0.56} height={Math.max(0.5, H - y(wk.p50))} rx="1"
                 className={active ? "fill-emerald-500" : "fill-emerald-500/45"} />

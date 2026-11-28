@@ -84,7 +84,7 @@ export function PhoneChats() {
         <label className="relative mt-3 block">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search chats"
-            className="h-9 w-full rounded-full bg-[#0b141a] pl-8 pr-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none" />
+            className="h-9 w-full rounded-full bg-[#0b141a] pl-8 pr-3 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none" />
         </label>
       </header>
       <ul className="flex-1 overflow-y-auto">

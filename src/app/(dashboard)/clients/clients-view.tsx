@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -65,18 +65,34 @@ function AddClient({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ name: "", phone: "", email: "", city: "", state: "", gst_number: "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const input = "h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none";
+  const input = "h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none";
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
     setError(null);
-    const res = await fetch("/api/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
-    const d = await res.json().catch(() => ({}));
-    setSaving(false);
-    if (!res.ok) return setError(d.error ?? "Couldn't add the client.");
-    onClose();
-    router.refresh();
+    try {
+      const res = await fetch("/api/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error ?? "Couldn't add the client.");
+        return;
+      }
+      onClose();
+      router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   const field = (k: keyof typeof f, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
@@ -87,7 +103,14 @@ function AddClient({ onClose }: { onClose: () => void }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={onClose}>
-      <form onSubmit={submit} onClick={(e) => e.stopPropagation()} className="w-full max-w-md space-y-3 rounded-t-2xl border border-zinc-800 bg-zinc-950 p-5 sm:rounded-2xl">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add a client"
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md space-y-3 rounded-t-2xl border border-zinc-800 bg-zinc-950 p-5 sm:rounded-2xl"
+      >
         <div className="flex items-center justify-between">
           <p className="font-semibold text-zinc-100">Add a client</p>
           <button type="button" onClick={onClose} aria-label="Close" className="text-zinc-500 hover:text-zinc-300"><X size={17} /></button>

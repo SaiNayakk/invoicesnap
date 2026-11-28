@@ -7,6 +7,7 @@ import { AlertTriangle, Camera, ChevronLeft, Loader2, MessageCircle, Plus, Spark
 import { Button } from "@/components/ui/button";
 import { computeTotals, GST_SLABS, supplyType } from "@/lib/gst";
 import { addDays } from "@/lib/dates";
+import { clampDueDate, validateInvoiceForm } from "@/lib/invoice-form";
 import { cn, formatCurrency } from "@/lib/utils";
 import { demoStep } from "@/components/demo/demo-events";
 import type { Draft } from "@/lib/ai/draft";
@@ -20,7 +21,7 @@ const SAMPLES = [
   "New client Rohit Kumar, 9880122334. Product photography 16k and 12 extra edited photos at 500 each, due in 15 days.",
 ];
 
-const input = "h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none";
+const input = "h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none";
 let nextKey = 1;
 const blank = (): Line => ({ key: nextKey++, description: "", quantity: 1, rate: 0, note: null });
 
@@ -67,23 +68,31 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
   async function draftFromMessage() {
     setDrafting(true);
     setDraftError(null);
-    const res = await fetch("/api/ai/extract", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: message, image: photo ? { mime: photo.mime, data: photo.data } : undefined }),
-    });
-    const d = await res.json().catch(() => ({}));
-    setDrafting(false);
-    if (!res.ok) return setDraftError(d.error ?? "Couldn't read that.");
-    const draft = d.draft as Draft;
-    setClientId(draft.clientId ?? "");
-    setNewClient(draft.newClient);
-    setMatchNote(draft.matchNote);
-    setDue(draft.dueDate);
-    setGst(draft.gstRate);
-    if (draft.notes) setNotes(draft.notes);
-    setLines(draft.items.length ? draft.items.map((it) => ({ key: nextKey++, ...it })) : [blank()]);
-    setWarnings(draft.warnings);
-    setFromAI(true);
+    try {
+      const res = await fetch("/api/ai/extract", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: message, image: photo ? { mime: photo.mime, data: photo.data } : undefined }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDraftError(d.error ?? "Couldn't read that.");
+        return;
+      }
+      const draft = d.draft as Draft;
+      setClientId(draft.clientId ?? "");
+      setNewClient(draft.newClient);
+      setMatchNote(draft.matchNote);
+      setDue(clampDueDate(date, draft.dueDate));
+      setGst(draft.gstRate);
+      if (draft.notes) setNotes(draft.notes);
+      setLines(draft.items.length ? draft.items.map((it) => ({ key: nextKey++, ...it })) : [blank()]);
+      setWarnings(draft.warnings);
+      setFromAI(true);
+    } catch {
+      setDraftError("Couldn't reach the server. Please try again.");
+    } finally {
+      setDrafting(false);
+    }
   }
 
   async function onPhoto(f: File | undefined) {
@@ -96,9 +105,15 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
   }
 
   const setLine = (key: number, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.key === key ? { ...l, ...patch, note: null } : l)));
+  const hasClient = Boolean(clientId || newClient?.name?.trim());
+  const validationError = validateInvoiceForm({ hasClient, invoiceDate: date, dueDate: due, lines, total: totals.total });
 
   async function save(send: boolean) {
     setError(null);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setSaving(send ? "send" : "draft");
     // Open WhatsApp's window now, while we still have the click, or the browser blocks it.
     const win = send && !demo ? window.open("", "_blank") : null;
@@ -106,19 +121,20 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
       let cid = clientId;
       if (!cid && newClient) {
         const r = await fetch("/api/clients", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(newClient) });
-        const d = await r.json();
+        const d = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(d.error ?? "Couldn't add the client.");
         cid = d.client.id;
       }
+      const nonEmptyLines = lines.filter((l) => l.description.trim() || l.rate > 0);
       const res = await fetch("/api/invoices", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ client: cid, items: lines, gst_rate: gst, invoice_date: date, due_date: due, notes, source: fromAI ? "ai" : "manual" }),
+        body: JSON.stringify({ client: cid, items: nonEmptyLines, gst_rate: gst, invoice_date: date, due_date: due, notes, source: fromAI ? "ai" : "manual" }),
       });
-      const d = await res.json();
+      const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error ?? "Couldn't save the invoice.");
       if (send) {
         const s = await fetch(`/api/invoices/${d.invoice.id}/send`, { method: "POST" });
-        const sd = await s.json();
+        const sd = await s.json().catch(() => ({}));
         if (!s.ok) throw new Error(sd.error ?? "Saved as a draft, but couldn't send.");
         if (win) win.location.href = sd.whatsapp;
         if (fromAI) demoStep("create");
@@ -150,7 +166,7 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
             <p className="mb-3 text-sm text-zinc-400">Type it the way you&apos;d text a friend, in English or Hinglish, or add a photo of a handwritten bill. You review everything before it&apos;s saved.</p>
             <textarea value={message} onChange={(e) => setMessage(e.target.value)} rows={3} maxLength={1500}
               placeholder="Bill Sneha for 3 reels at 4.5k each and editing 2000, GST 18, due in 15 days"
-              className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none" />
+              className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none" />
             <div className="mt-2 flex flex-wrap gap-1.5">
               {SAMPLES.map((s, i) => (
                 <button key={i} onClick={() => setMessage(s)} className="max-w-full truncate rounded-full border border-zinc-800 px-2.5 py-1 text-left text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-zinc-200">
@@ -203,8 +219,8 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
               </div>
             )}
             <div className="mt-4 grid grid-cols-2 gap-3">
-              <label className="space-y-1 text-xs text-zinc-400">Invoice date<input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={input} /></label>
-              <label className="space-y-1 text-xs text-zinc-400">Due date<input type="date" value={due} min={date} onChange={(e) => setDue(e.target.value)} className={input} /></label>
+              <label className="space-y-1 text-xs text-zinc-400">Invoice date<input type="date" value={date} onChange={(e) => { const next = e.target.value; setDate(next); setDue((d) => clampDueDate(next, d)); }} className={input} /></label>
+              <label className="space-y-1 text-xs text-zinc-400">Due date<input type="date" value={due} min={date} onChange={(e) => setDue(clampDueDate(date, e.target.value))} className={input} /></label>
             </div>
           </section>
 
@@ -240,7 +256,7 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
           <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-5">
             <h2 className="mb-3 text-sm font-semibold text-zinc-100">Notes <span className="font-normal text-zinc-500">(optional)</span></h2>
             <textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={500} placeholder="Thanks for the work together."
-              className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none" />
+              className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none" />
           </section>
         </div>
 
@@ -265,12 +281,13 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
               <div className="flex items-baseline justify-between border-t border-zinc-800 pt-3"><dt className="font-medium text-zinc-200">Total</dt><dd className="font-display text-2xl font-semibold tabular-nums text-zinc-50">{formatCurrency(totals.total)}</dd></div>
             </dl>
             {gst > 0 && client && <p className="text-[11px] text-zinc-500">{supply === "inter" ? "Different states, so IGST." : "Same state, so CGST and SGST."}</p>}
-            {error && <p className="text-sm text-red-300">{error}</p>}
+            {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
+            {!error && hasClient && totals.total <= 0 && <p className="text-xs text-zinc-400">Add an item with an amount above ₹0 to save or send.</p>}
             <div className="space-y-2">
-              <Button variant="whatsapp" className="w-full" size="lg" onClick={() => save(true)} disabled={!!saving || (!clientId && !newClient?.name)}>
+              <Button variant="whatsapp" className="w-full" size="lg" onClick={() => save(true)} disabled={!!saving || Boolean(validationError)}>
                 {saving === "send" ? <Loader2 size={16} className="animate-spin" /> : <MessageCircle size={16} />} Save and send
               </Button>
-              <Button variant="outline" className="w-full" onClick={() => save(false)} disabled={!!saving || (!clientId && !newClient?.name)}>
+              <Button variant="outline" className="w-full" onClick={() => save(false)} disabled={!!saving || Boolean(validationError)}>
                 {saving === "draft" && <Loader2 size={14} className="animate-spin" />} Save as draft
               </Button>
             </div>
