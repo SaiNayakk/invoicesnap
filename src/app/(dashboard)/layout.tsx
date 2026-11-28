@@ -1,5 +1,6 @@
 import { requireOwner } from "@/lib/owner";
 import { isDemoUser } from "@/lib/data";
+import { CommandPalette } from "@/components/app/command-palette";
 import { MobileNav, Sidebar } from "@/components/app/nav";
 import { DemoReporter } from "@/components/demo/demo-events";
 
@@ -15,6 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <MobileNav />
         <main className="flex-1 pb-20 md:pb-0">{children}</main>
       </div>
+      <CommandPalette />
       {demo && <DemoReporter />}
     </div>
   );

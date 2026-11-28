@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { BarChart3, FileText, LayoutDashboard, LogOut, Plus, Settings, Users } from "lucide-react";
+import { BarChart3, FileText, LayoutDashboard, LogOut, Plus, Search, Settings, Users } from "lucide-react";
 import { Logo, LogoMark } from "@/components/brand/logo";
+import { OPEN_PALETTE_EVENT } from "@/components/app/command-palette";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -32,9 +33,17 @@ export function Sidebar({ business, email, demo }: { business: string; email: st
   return (
     <aside className="hidden md:flex sticky top-0 h-screen w-56 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950 px-3 py-5">
       <Link href="/dashboard" className="px-2 mb-6"><Logo size={26} /></Link>
-      <Link href="/invoices/new" className="mx-1 mb-5 flex h-9 items-center justify-center gap-2 rounded-lg bg-emerald-500 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 transition-colors">
+      <Link href="/invoices/new" className="mx-1 mb-2 flex h-9 items-center justify-center gap-2 rounded-lg bg-emerald-500 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 transition-colors">
         <Plus size={15} /> New invoice
       </Link>
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent(OPEN_PALETTE_EVENT))}
+        className="mx-1 mb-4 flex h-8 items-center justify-between rounded-lg border border-zinc-800/80 bg-zinc-900/50 px-2.5 text-xs text-zinc-400 transition-colors hover:border-zinc-700 hover:text-zinc-200"
+      >
+        <span className="flex items-center gap-2"><Search size={13} /> Quick jump</span>
+        <kbd className="rounded border border-zinc-800 bg-zinc-950 px-1.5 py-0.5 font-sans text-[10px] text-zinc-500">⌘K</kbd>
+      </button>
       <nav className="flex flex-1 flex-col gap-0.5">
         {NAV.map(({ href, icon: Icon, label }) => (
           <Link key={href} href={href}
