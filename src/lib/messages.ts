@@ -1,6 +1,6 @@
-import { formatDay } from "@/lib/dates";
-import { formatCurrency } from "@/lib/utils";
-import type { Client, Invoice, Profile } from "@/lib/types";
+import { formatDay } from "./dates.ts";
+import { formatCurrency } from "./utils.ts";
+import type { Client, Invoice, Profile } from "./types.ts";
 
 const BUSINESS = /\b(coffee|cafe|events?|tutoring|classes|design|organics|kitchen|foods?|realty|gym|clinic|dental|studio|yoga|pvt|ltd|limited|llp|agency|solutions|services|traders|enterprises|industries|media|labs?|school|academy|hotel|restaurant|store|shop)\b/i;
 

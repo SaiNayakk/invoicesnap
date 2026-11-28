@@ -1,6 +1,7 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createPBClient } from "@/lib/pb/server";
+import { tenantOf } from "@/lib/invoice-state";
 import type { Profile } from "@/lib/types";
 
 /**
@@ -27,5 +28,4 @@ export async function requireOwner(): Promise<Profile> {
   return owner;
 }
 
-/** AI-service tenant for a user. PocketBase ids are 15 lowercase alphanumerics, a valid slug as-is. */
-export const tenantOf = (userId: string) => `u-${userId}`;
+export { tenantOf };
