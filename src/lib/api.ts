@@ -1,17 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getOwner } from "@/lib/owner";
 import { InputError } from "@/lib/data";
+import { parseJsonBody, resolveAppUrl, runAsOwner } from "@/lib/api-helpers";
 import type { Profile } from "@/lib/types";
 
 export const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
 
 export async function body(req: NextRequest): Promise<Record<string, unknown>> {
-  try {
-    const b = await req.json();
-    return b && typeof b === "object" && !Array.isArray(b) ? b : {};
-  } catch {
-    return {};
-  }
+  return parseJsonBody(() => req.json());
 }
 
 /**
@@ -20,18 +16,14 @@ export async function body(req: NextRequest): Promise<Record<string, unknown>> {
  * (PocketBase errors, stack traces) never reach the browser.
  */
 export async function asOwner(fn: (owner: Profile) => Promise<Response>): Promise<Response> {
-  const owner = await getOwner();
-  if (!owner) return fail("Please sign in again.", 401);
-  try {
-    return await fn(owner);
-  } catch (err) {
-    if (err instanceof InputError) return fail(err.message);
-    console.error(err);
-    return fail("Something went wrong. Please try again.", 500);
-  }
+  return runAsOwner(fn, {
+    getOwner,
+    isInputError: (err) => err instanceof InputError,
+    fail,
+  });
 }
 
 /** Absolute base URL for links sent to clients: the configured app URL, else this request's origin. */
 export function appUrl(req: NextRequest): string {
-  return process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") || req.nextUrl.origin;
+  return resolveAppUrl(process.env.NEXT_PUBLIC_APP_URL, req.nextUrl.origin);
 }

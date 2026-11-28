@@ -9,13 +9,11 @@
 import { createPBAdminClient } from "@/lib/pb/server";
 import { addDays, todayIST } from "@/lib/dates";
 import { computeTotals, GST_SLABS, supplyType, type LineInput } from "@/lib/gst";
+import { DEMO_EMAIL_DOMAIN, effectiveStatus, isDemoUser } from "@/lib/invoice-state";
 import type { Client, Invoice, InvoiceItem, InvoiceStatus, Message, Profile, Source } from "@/lib/types";
 import { invalidateInsights } from "@/lib/ai/insights";
 
-/** A sent invoice past its due date is overdue, whatever the stored status says. */
-export function effectiveStatus(inv: Pick<Invoice, "status" | "due_date">, today = todayIST()): InvoiceStatus {
-  return inv.status === "sent" && inv.due_date < today ? "overdue" : inv.status;
-}
+export { DEMO_EMAIL_DOMAIN, effectiveStatus, isDemoUser };
 
 export async function listClients(userId: string): Promise<Client[]> {
   const pb = await createPBAdminClient();
@@ -174,7 +172,3 @@ export const PROFILE_FIELDS = [
   "business_name", "address", "city", "state", "pincode", "phone", "gst_number", "pan_number", "upi_id",
   "bank_name", "bank_account_number", "bank_ifsc", "invoice_prefix", "default_due_days",
 ] as const;
-
-/** Demo sandbox accounts use this reserved domain; their "WhatsApp" messages go to the demo phone instead. */
-export const DEMO_EMAIL_DOMAIN = "demo.invoicesnap.invalid";
-export const isDemoUser = (p: Pick<Profile, "email">) => p.email.endsWith(`@${DEMO_EMAIL_DOMAIN}`);
