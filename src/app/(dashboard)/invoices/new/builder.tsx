@@ -1,15 +1,16 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Camera, ChevronLeft, Loader2, MessageCircle, Plus, Sparkles, Trash2, X } from "lucide-react";
+import { AlertTriangle, Camera, ChevronLeft, Eye, Loader2, MessageCircle, Pencil, Plus, Sparkles, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { computeTotals, GST_SLABS, supplyType } from "@/lib/gst";
 import { addDays } from "@/lib/dates";
 import { clampDueDate, validateInvoiceForm } from "@/lib/invoice-form";
 import { cn, formatCurrency } from "@/lib/utils";
 import { demoStep } from "@/components/demo/demo-events";
+import { PayInvoiceView, type PayInvoiceData } from "@/components/pay/pay-invoice-view";
 import type { Draft } from "@/lib/ai/draft";
 
 interface ClientOpt { id: string; name: string; phone: string; gst_number: string; state: string }
@@ -38,10 +39,23 @@ async function compress(file: File): Promise<{ mime: string; data: string }> {
 }
 
 export function InvoiceBuilder({ clients: initialClients, seller, today, defaultDueDays, demo }: {
-  clients: ClientOpt[]; seller: { gst_number: string; state: string; hasUpi: boolean }; today: string; defaultDueDays: number; demo: boolean;
+  clients: ClientOpt[];
+  seller: {
+    business_name: string;
+    city: string;
+    upi_id: string;
+    gst_number: string;
+    state: string;
+    hasUpi: boolean;
+    nextNumber: string;
+  };
+  today: string;
+  defaultDueDays: number;
+  demo: boolean;
 }) {
   const router = useRouter();
   const [clients] = useState(initialClients);
+  const [tab, setTab] = useState<"edit" | "preview">("edit");
   const [clientId, setClientId] = useState("");
   const [newClient, setNewClient] = useState<{ name: string; phone: string; email: string } | null>(null);
   const [date, setDate] = useState(today);
@@ -64,6 +78,34 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
   const client = clients.find((c) => c.id === clientId);
   const supply = supplyType(seller.gst_number, seller.state, client?.gst_number ?? "", client?.state ?? "");
   const totals = useMemo(() => computeTotals(lines.filter((l) => l.description || l.rate), gst, supply), [lines, gst, supply]);
+
+  const previewData = useMemo<PayInvoiceData>(() => {
+    const activeLines = lines
+      .filter((l) => l.description.trim() || l.rate > 0)
+      .map((l) => ({
+        description: l.description.trim() || "Item",
+        quantity: l.quantity,
+        rate: l.rate,
+        amount: Math.round(l.quantity * l.rate * 100) / 100,
+      }));
+    return {
+      invoice_number: seller.nextNumber,
+      invoice_date: date,
+      due_date: due,
+      status: "sent",
+      subtotal: totals.subtotal,
+      gst_amount: totals.gst_amount,
+      gst_rate: gst,
+      total: totals.total,
+      business_name: seller.business_name,
+      business_city: seller.city,
+      upi_id: seller.upi_id || null,
+      client_name: newClient?.name.trim() || client?.name || "Client",
+      items: activeLines,
+    };
+  }, [client?.name, date, due, gst, lines, newClient?.name, seller.business_name, seller.city, seller.nextNumber, seller.upi_id, totals.gst_amount, totals.subtotal, totals.total]);
+
+  const saveDraftRef = useRef<() => void>(() => {});
 
   async function draftFromMessage() {
     setDrafting(true);
@@ -148,15 +190,69 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
     }
   }
 
+  useEffect(() => {
+    saveDraftRef.current = () => {
+      if (!saving) void save(false);
+    };
+  });
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === "Enter") {
+        e.preventDefault();
+        saveDraftRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mb-6 flex items-center gap-2">
-        <Link href="/invoices" aria-label="Back to invoices" className="-ml-2 flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900"><ChevronLeft size={18} /></Link>
-        <h1 className="font-display text-2xl font-semibold text-zinc-50">New invoice</h1>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Link href="/invoices" aria-label="Back to invoices" className="-ml-2 flex h-8 w-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-900"><ChevronLeft size={18} /></Link>
+          <h1 className="font-display text-2xl font-semibold text-zinc-50">New invoice</h1>
+        </div>
+        <div role="tablist" aria-label="Invoice builder view" className="inline-flex rounded-lg border border-zinc-800 bg-zinc-900/60 p-1">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "edit"}
+            onClick={() => setTab("edit")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+              tab === "edit" ? "bg-zinc-100 text-zinc-900" : "text-zinc-400 hover:text-zinc-200",
+            )}
+          >
+            <Pencil size={13} /> Edit
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "preview"}
+            onClick={() => setTab("preview")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+              tab === "preview" ? "bg-zinc-100 text-zinc-900" : "text-zinc-400 hover:text-zinc-200",
+            )}
+          >
+            <Eye size={13} /> Preview
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
-        <div className="min-w-0 space-y-5">
+        {tab === "preview" ? (
+          <div role="tabpanel" aria-label="Customer payment preview" className="flex min-w-0 flex-col items-center">
+            <div className="w-full max-w-[375px] overflow-hidden rounded-[2rem] border border-zinc-800 bg-zinc-950 px-4 py-6 shadow-2xl shadow-black/60">
+              <PayInvoiceView data={previewData} preview />
+            </div>
+            <p className="mt-3 text-center text-xs text-zinc-500">Live mobile preview of what your client sees on the payment link.</p>
+          </div>
+        ) : (
+        <div role="tabpanel" aria-label="Edit invoice" className="min-w-0 space-y-5">
           {/* Start from a message */}
           <section className="rounded-xl border border-zinc-800 bg-zinc-900/40 p-5">
             <div className="mb-3 flex items-center gap-2">
@@ -259,6 +355,7 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
               className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none" />
           </section>
         </div>
+        )}
 
         {/* Summary */}
         <aside>
@@ -288,7 +385,9 @@ export function InvoiceBuilder({ clients: initialClients, seller, today, default
                 {saving === "send" ? <Loader2 size={16} className="animate-spin" /> : <MessageCircle size={16} />} Save and send
               </Button>
               <Button variant="outline" className="w-full" onClick={() => save(false)} disabled={!!saving || Boolean(validationError)}>
-                {saving === "draft" && <Loader2 size={14} className="animate-spin" />} Save as draft
+                {saving === "draft" && <Loader2 size={14} className="animate-spin" />}
+                <span>Save as draft</span>
+                <kbd className="hidden rounded border border-zinc-700 px-1.5 py-0.5 font-sans text-[10px] text-zinc-400 sm:inline">⌘/Ctrl+↵</kbd>
               </Button>
             </div>
             <p className="text-[11px] leading-relaxed text-zinc-500">
