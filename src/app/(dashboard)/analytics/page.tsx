@@ -5,6 +5,7 @@ import { dateOf, daysBetween, financialYear, todayIST } from "@/lib/dates";
 import { topClientBarPercent } from "@/lib/invoice-form";
 import { formatCurrency } from "@/lib/utils";
 import { Empty, PageHeader, Panel, Stat } from "@/components/app/ui";
+import { Gstr1Export } from "@/components/app/gstr1-export";
 
 export const metadata: Metadata = { title: "Reports" };
 
@@ -49,6 +50,24 @@ export default async function ReportsPage() {
   const gstMonths = months.filter((m) => m.count);
   const topMax = top[0]?.[1] ?? 0;
 
+  const issuedInvoices = all
+    .filter((i) => i.status !== "draft" && i.status !== "cancelled")
+    .map((i) => ({
+      invoice_number: i.invoice_number,
+      invoice_date: i.invoice_date,
+      status: i.status,
+      subtotal: i.subtotal,
+      gst_rate: i.gst_rate,
+      cgst_amount: i.cgst_amount,
+      sgst_amount: i.sgst_amount,
+      igst_amount: i.igst_amount,
+      total: i.total,
+      supply_type: i.supply_type,
+      client: i.client,
+    }));
+  const exportMonths = [...new Set(issuedInvoices.map((i) => i.invoice_date.slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))];
+  const exportClients = clients.map((c) => ({ id: c.id, name: c.name, gst_number: c.gst_number, state: c.state }));
+
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
       <PageHeader title="Reports" sub={`Financial year ${fy.label}, April to March`} />
@@ -79,7 +98,19 @@ export default async function ReportsPage() {
             </div>
           </Panel>
 
-          <Panel title="GST by month" sub="Taxable value and tax on invoices issued, for GSTR-1 and GSTR-3B" bodyClass="p-0">
+          <Panel
+            title="GST by month"
+            sub="Taxable value and tax on invoices issued, for GSTR-1 and GSTR-3B"
+            action={
+              <Gstr1Export
+                months={exportMonths}
+                defaultMonth={today.slice(0, 7)}
+                invoices={issuedInvoices}
+                clients={exportClients}
+              />
+            }
+            bodyClass="p-0"
+          >
             {gstMonths.length === 0 ? (
               <Empty>No issued invoices this financial year yet.</Empty>
             ) : (

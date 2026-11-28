@@ -8,7 +8,7 @@
 
 export const GST_SLABS = [0, 5, 12, 18, 28] as const;
 
-const STATES: Record<string, string> = {
+export const GST_STATES: Record<string, string> = {
   "01": "Jammu and Kashmir", "02": "Himachal Pradesh", "03": "Punjab", "04": "Chandigarh", "05": "Uttarakhand",
   "06": "Haryana", "07": "Delhi", "08": "Rajasthan", "09": "Uttar Pradesh", "10": "Bihar", "11": "Sikkim",
   "12": "Arunachal Pradesh", "13": "Nagaland", "14": "Manipur", "15": "Mizoram", "16": "Tripura", "17": "Meghalaya",
@@ -35,7 +35,7 @@ export type GstinCheck = { ok: true; state: string } | { ok: false; error: strin
 export function validateGstin(raw: string): GstinCheck {
   const g = raw.trim().toUpperCase();
   if (!FORMAT.test(g)) return { ok: false, error: "A GSTIN has 15 characters, like 29ABCDE1234F1Z5." };
-  const state = STATES[g.slice(0, 2)];
+  const state = GST_STATES[g.slice(0, 2)];
   if (!state) return { ok: false, error: "The first two digits aren't a valid state code." };
   if (gstinCheckChar(g.slice(0, 14)) !== g[14]) return { ok: false, error: "The last character doesn't match. Check for a typo." };
   return { ok: true, state };

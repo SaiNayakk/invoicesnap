@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { Loader2, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Empty, Initial } from "@/components/app/ui";
+import { NEW_CLIENT_EVENT } from "@/components/app/command-palette";
+import { validateGstin } from "@/lib/gst";
 import { formatCurrency } from "@/lib/utils";
 
 export interface ClientRow {
@@ -21,8 +23,22 @@ function habit(r: ClientRow): { text: string; tone: string } {
   return { text: `Often late, typically ${d} days`, tone: "text-red-300" };
 }
 
-export function ClientsView({ rows }: { rows: ClientRow[] }) {
-  const [adding, setAdding] = useState(false);
+export function ClientsView({ rows, initialNew = false }: { rows: ClientRow[]; initialNew?: boolean }) {
+  const [adding, setAdding] = useState(initialNew);
+
+  useEffect(() => {
+    const onNewClient = () => setAdding(true);
+    window.addEventListener(NEW_CLIENT_EVENT, onNewClient);
+    return () => window.removeEventListener(NEW_CLIENT_EVENT, onNewClient);
+  }, []);
+
+  function closeModal() {
+    setAdding(false);
+    if (window.location.search.includes("new=1")) {
+      window.history.replaceState(null, "", "/clients");
+    }
+  }
+
   return (
     <>
       <div className="mb-4 flex justify-end">
@@ -55,7 +71,7 @@ export function ClientsView({ rows }: { rows: ClientRow[] }) {
           })}
         </div>
       )}
-      {adding && <AddClient onClose={() => setAdding(false)} />}
+      {adding && <AddClient onClose={closeModal} />}
     </>
   );
 }
@@ -66,6 +82,7 @@ function AddClient({ onClose }: { onClose: () => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = "h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-zinc-600 focus:outline-none";
+  const gst = f.gst_number.trim() ? validateGstin(f.gst_number) : null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -77,6 +94,10 @@ function AddClient({ onClose }: { onClose: () => void }) {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (gst && !gst.ok) {
+      setError(gst.error);
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -95,9 +116,27 @@ function AddClient({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const field = (k: keyof typeof f, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+  const field = (k: keyof typeof f, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: React.ReactNode) => (
     <label className="block space-y-1 text-xs text-zinc-400">{label}
-      <input className={input} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} {...props} />
+      <input
+        className={input}
+        value={f[k]}
+        onChange={(e) => {
+          const val = e.target.value;
+          if (k === "gst_number") {
+            const check = val.trim() ? validateGstin(val) : null;
+            setF((prev) => ({
+              ...prev,
+              gst_number: val,
+              state: check?.ok ? check.state : prev.state,
+            }));
+          } else {
+            setF((prev) => ({ ...prev, [k]: val }));
+          }
+        }}
+        {...props}
+      />
+      {hint}
     </label>
   );
 
@@ -124,8 +163,17 @@ function AddClient({ onClose }: { onClose: () => void }) {
           {field("city", "City")}
           {field("state", "State", { placeholder: "Filled from GSTIN" })}
         </div>
-        {field("gst_number", "GSTIN (if registered)", { maxLength: 15, placeholder: "29ABCDE1234F1Z5" })}
-        {error && <p className="text-sm text-red-300">{error}</p>}
+        {field(
+          "gst_number",
+          "GSTIN (if registered)",
+          { maxLength: 15, placeholder: "29ABCDE1234F1Z5", "aria-invalid": Boolean(gst && !gst.ok) },
+          gst && (
+            <span className={`block text-[11px] ${gst.ok ? "text-emerald-400" : "text-amber-300"}`}>
+              {gst.ok ? `Valid GSTIN, ${gst.state}` : gst.error}
+            </span>
+          ),
+        )}
+        {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
         <Button type="submit" className="w-full" disabled={saving}>{saving && <Loader2 size={14} className="animate-spin" />} Add client</Button>
       </form>
     </div>

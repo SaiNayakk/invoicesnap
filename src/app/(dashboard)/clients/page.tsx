@@ -7,8 +7,8 @@ import { ClientsView, type ClientRow } from "./clients-view";
 
 export const metadata: Metadata = { title: "Clients" };
 
-export default async function ClientsPage() {
-  const owner = await requireOwner();
+export default async function ClientsPage({ searchParams }: { searchParams: Promise<{ new?: string }> }) {
+  const [owner, sp] = await Promise.all([requireOwner(), searchParams]);
   const [clients, ins] = await Promise.all([listClients(owner.id), getInsights(owner.id)]);
   const rows: ClientRow[] = clients.map((c) => {
     const s = ins.clients[c.id];
@@ -20,7 +20,7 @@ export default async function ClientsPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
       <PageHeader title="Clients" sub={`${clients.length} client${clients.length === 1 ? "" : "s"}, sorted by money owed`} />
-      <ClientsView rows={rows} />
+      <ClientsView rows={rows} initialNew={sp.new === "1"} />
     </div>
   );
 }
