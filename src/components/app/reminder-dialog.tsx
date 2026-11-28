@@ -17,10 +17,14 @@ const TONES: { id: Tone; label: string }[] = [
 interface Draft { text: string; ai: boolean; tone: Tone; suggested: Tone; language: "en" | "hinglish" }
 
 async function requestDraft(invoiceId: string, tone?: Tone, language?: "en" | "hinglish") {
-  const res = await fetch(`/api/invoices/${invoiceId}/reminder`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tone, language }),
-  });
-  return { ok: res.ok, d: await res.json().catch(() => ({})) };
+  try {
+    const res = await fetch(`/api/invoices/${invoiceId}/reminder`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tone, language }),
+    });
+    return { ok: res.ok, d: await res.json().catch(() => ({})) };
+  } catch {
+    return { ok: false, d: { error: "Couldn't reach the server. Please try again." } as Draft & { error?: string } };
+  }
 }
 
 /**
@@ -58,31 +62,45 @@ export function ReminderDialog({ invoiceId, clientName, onClose, demo }: { invoi
     return () => { live = false; };
   }, [invoiceId, apply]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   async function send() {
     setSending(true);
     setError(null);
     // Open the window first (synchronously) so the browser doesn't block it as a pop-up.
     const win = demo ? null : window.open("", "_blank");
-    const res = await fetch(`/api/invoices/${invoiceId}/reminder`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ send: true, text, tone: draft?.tone, ai: draft?.ai && text === draft.text }),
-    });
-    const d = await res.json().catch(() => ({}));
-    setSending(false);
-    if (!res.ok) {
+    try {
+      const res = await fetch(`/api/invoices/${invoiceId}/reminder`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ send: true, text, tone: draft?.tone, ai: draft?.ai && text === draft.text }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        win?.close();
+        setError(d.error ?? "Couldn't send.");
+        return;
+      }
+      if (win) win.location.href = d.whatsapp;
+      setSent(true);
+      demoStep("remind");
+      router.refresh();
+    } catch {
       win?.close();
-      setError(d.error ?? "Couldn't send.");
-      return;
+      setError("Couldn't reach the server. Please try again.");
+    } finally {
+      setSending(false);
     }
-    if (win) win.location.href = d.whatsapp;
-    setSent(true);
-    demoStep("remind");
-    router.refresh();
   }
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-t-2xl border border-zinc-800 bg-zinc-950 sm:rounded-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={`Reminder to ${clientName}`}>
+      <div className="w-full max-w-lg rounded-t-2xl border border-zinc-800 bg-zinc-950 sm:rounded-2xl" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={`Reminder to ${clientName}`}>
         <div className="flex items-start justify-between border-b border-zinc-800 px-5 py-4">
           <div>
             <p className="font-semibold text-zinc-100">Reminder to {clientName}</p>
@@ -121,7 +139,7 @@ export function ReminderDialog({ invoiceId, clientName, onClose, demo }: { invoi
 
             <div className="relative">
               <textarea value={text} onChange={(e) => setText(e.target.value)} rows={7} disabled={loading}
-                className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-sm leading-relaxed text-zinc-100 focus:border-zinc-600 focus:outline-none disabled:opacity-50" />
+                className="w-full resize-none rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2.5 text-base sm:text-sm leading-relaxed text-zinc-100 focus:border-zinc-600 focus:outline-none disabled:opacity-50" />
               {loading && <Loader2 size={18} className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 animate-spin text-zinc-500" />}
             </div>
             <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">

@@ -11,7 +11,7 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-emerald-500 text-zinc-950 font-semibold hover:bg-emerald-400 shadow-lg shadow-emerald-500/20",
+          "bg-emerald-500 text-zinc-950 font-semibold hover:bg-emerald-400",
         destructive:
           "bg-red-500/10 text-red-400 border border-red-500/20 hover:bg-red-500/20",
         outline:
@@ -23,7 +23,7 @@ const buttonVariants = cva(
         link:
           "text-emerald-400 underline-offset-4 hover:underline p-0 h-auto",
         whatsapp:
-          "bg-[#25D366] text-white font-semibold hover:bg-[#20bd5a] shadow-lg shadow-[#25D366]/20",
+          "bg-[#25D366] text-white font-semibold hover:bg-[#20bd5a]",
       },
       size: {
         default: "h-9 px-4 py-2",

@@ -7,7 +7,7 @@ import { ArrowRight, Eye, EyeOff, Loader2 } from "lucide-react";
 import { Logo } from "@/components/brand/logo";
 import { cn } from "@/lib/utils";
 
-const input = "h-11 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none";
+const input = "h-11 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none";
 
 const POINTS = [
   ["GST done for you", "CGST and SGST or IGST, picked from the GSTINs. Valid slabs only."],
@@ -29,18 +29,23 @@ export default function AuthPage() {
     e.preventDefault();
     setLoading(true);
     setError(null);
-    const res = await fetch(tab === "signin" ? "/api/auth/login" : "/api/auth/register", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(tab === "signin" ? { email, password } : { email, password, business_name: business }),
-    });
-    const d = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(d.error ?? "Something went wrong.");
+    try {
+      const res = await fetch(tab === "signin" ? "/api/auth/login" : "/api/auth/register", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(tab === "signin" ? { email, password } : { email, password, business_name: business }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error ?? "Something went wrong.");
+        setLoading(false);
+        return;
+      }
+      router.push("/dashboard");
+      router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
       setLoading(false);
-      return;
     }
-    router.push("/dashboard");
-    router.refresh();
   }
 
   return (

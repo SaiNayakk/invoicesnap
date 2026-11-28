@@ -25,20 +25,31 @@ export function AttentionList({ items, demo }: { items: AttentionItem[]; demo: b
   const router = useRouter();
   const [remind, setRemind] = useState<AttentionItem | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   async function confirm(id: string) {
     setBusy(id);
-    const res = await fetch(`/api/invoices/${id}/confirm-payment`, { method: "POST" });
-    setBusy(null);
-    if (res.ok) {
+    setError(null);
+    try {
+      const res = await fetch(`/api/invoices/${id}/confirm-payment`, { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error ?? "Couldn't confirm payment. Please try again.");
+        return;
+      }
       demoStep("pay");
       router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
+    } finally {
+      setBusy(null);
     }
   }
 
   if (!items.length) return <Empty>Nothing needs you right now.</Empty>;
   return (
     <>
+      {error && <p role="alert" className="mb-3 rounded-lg border border-red-500/20 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>}
       <ul className="-my-2 divide-y divide-zinc-800/70">
         {items.map((it) => (
           <li key={it.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">

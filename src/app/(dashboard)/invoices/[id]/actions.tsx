@@ -16,22 +16,33 @@ export function InvoiceActions({ id, number, status, clientName, demo }: { id: s
   const [copied, setCopied] = useState(false);
   const [thanks, setThanks] = useState<{ text: string; phone: string } | null>(null);
 
-  async function run(key: string, fn: () => Promise<Response>, after?: (d: Record<string, string>) => void) {
+  async function run(key: string, fn: () => Promise<Response>, after?: (d: Record<string, string>) => void): Promise<boolean> {
     setBusy(key);
     setError(null);
-    const res = await fn();
-    const d = await res.json().catch(() => ({}));
-    setBusy(null);
-    if (!res.ok) return setError(d.error ?? "Something went wrong.");
-    after?.(d);
-    router.refresh();
+    try {
+      const res = await fn();
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error ?? "Something went wrong.");
+        return false;
+      }
+      after?.(d);
+      router.refresh();
+      return true;
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
+      return false;
+    } finally {
+      setBusy(null);
+    }
   }
 
   const post = (path: string, body?: unknown) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
 
-  function send() {
+  async function send() {
     const win = demo ? null : window.open("", "_blank");
-    run("send", () => post(`/api/invoices/${id}/send`), (d) => { if (win) win.location.href = d.whatsapp; });
+    const ok = await run("send", () => post(`/api/invoices/${id}/send`), (d) => { if (win) win.location.href = d.whatsapp; });
+    if (!ok) win?.close();
   }
 
   const open = ["sent", "overdue"].includes(status);
@@ -62,7 +73,15 @@ export function InvoiceActions({ id, number, status, clientName, demo }: { id: s
       )}
       <div className="flex flex-wrap gap-2 pt-1">
         {status !== "draft" && status !== "cancelled" && (
-          <Button variant="ghost" size="sm" onClick={async () => { await navigator.clipboard.writeText(`${window.location.origin}/pay/${id}`); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>
+          <Button variant="ghost" size="sm" onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(`${window.location.origin}/pay/${id}`);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            } catch {
+              setError("Couldn't copy the payment link.");
+            }
+          }}>
             <Copy size={13} /> {copied ? "Copied" : "Payment link"}
           </Button>
         )}
@@ -74,8 +93,8 @@ export function InvoiceActions({ id, number, status, clientName, demo }: { id: s
         )}
         {status === "draft" && (
           <Button variant="ghost" size="sm" className="text-red-300 hover:text-red-200" disabled={!!busy}
-            onClick={async () => { if (!confirm(`Delete draft ${number}?`)) return; const r = await fetch(`/api/invoices/${id}`, { method: "DELETE" }); if (r.ok) { router.push("/invoices"); router.refresh(); } }}>
-            <Trash2 size={13} /> Delete
+            onClick={() => confirm(`Delete draft ${number}?`) && run("delete", () => fetch(`/api/invoices/${id}`, { method: "DELETE" }), () => router.push("/invoices"))}>
+            {busy === "delete" ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />} Delete
           </Button>
         )}
       </div>

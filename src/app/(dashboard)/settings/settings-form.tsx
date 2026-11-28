@@ -6,7 +6,7 @@ import { Check, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { validateGstin } from "@/lib/gst";
 
-const input = "h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none";
+const input = "h-10 w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 text-base sm:text-sm text-zinc-100 placeholder:text-zinc-600 focus:border-zinc-600 focus:outline-none";
 
 export function SettingsForm({ initial, email, demo }: { initial: Record<string, string>; email: string; demo: boolean }) {
   const router = useRouter();
@@ -21,12 +21,20 @@ export function SettingsForm({ initial, email, demo }: { initial: Record<string,
     setSaving(true);
     setError(null);
     setSaved(false);
-    const res = await fetch("/api/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) });
-    const d = await res.json().catch(() => ({}));
-    setSaving(false);
-    if (!res.ok) return setError(d.error ?? "Couldn't save.");
-    setSaved(true);
-    router.refresh();
+    try {
+      const res = await fetch("/api/profile", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(v) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(d.error ?? "Couldn't save.");
+        return;
+      }
+      setSaved(true);
+      router.refresh();
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   const f = (k: string, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: React.ReactNode) => (

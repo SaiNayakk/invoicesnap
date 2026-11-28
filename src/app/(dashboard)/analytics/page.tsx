@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import { requireOwner } from "@/lib/owner";
 import { listClients, listInvoices } from "@/lib/data";
 import { dateOf, daysBetween, financialYear, todayIST } from "@/lib/dates";
+import { topClientBarPercent } from "@/lib/invoice-form";
 import { formatCurrency } from "@/lib/utils";
-import { PageHeader, Panel, Stat } from "@/components/app/ui";
+import { Empty, PageHeader, Panel, Stat } from "@/components/app/ui";
 
 export const metadata: Metadata = { title: "Reports" };
 
@@ -45,6 +46,8 @@ export default async function ReportsPage() {
   const byClient = new Map<string, number>();
   for (const i of invoices) byClient.set(i.client, (byClient.get(i.client) ?? 0) + i.total);
   const top = [...byClient].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const gstMonths = months.filter((m) => m.count);
+  const topMax = top[0]?.[1] ?? 0;
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
@@ -77,27 +80,31 @@ export default async function ReportsPage() {
           </Panel>
 
           <Panel title="GST by month" sub="Taxable value and tax on invoices issued, for GSTR-1 and GSTR-3B" bodyClass="p-0">
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] text-sm">
-                <thead>
-                  <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wide text-zinc-500">
-                    <th className="px-5 py-2.5 text-left font-medium">Month</th><th className="px-3 py-2.5 text-right font-medium">Taxable</th>
-                    <th className="px-3 py-2.5 text-right font-medium">CGST</th><th className="px-3 py-2.5 text-right font-medium">SGST</th><th className="px-5 py-2.5 text-right font-medium">IGST</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-zinc-800/70 tabular-nums">
-                  {months.filter((m) => m.count).map((m) => (
-                    <tr key={m.key}>
-                      <td className="px-5 py-2 text-zinc-300">{m.label} {m.key.slice(0, 4)}</td>
-                      <td className="px-3 py-2 text-right text-zinc-300">{inr(m.taxable)}</td>
-                      <td className="px-3 py-2 text-right text-zinc-400">{inr(m.cgst)}</td>
-                      <td className="px-3 py-2 text-right text-zinc-400">{inr(m.sgst)}</td>
-                      <td className="px-5 py-2 text-right text-zinc-400">{inr(m.igst)}</td>
+            {gstMonths.length === 0 ? (
+              <Empty>No issued invoices this financial year yet.</Empty>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[520px] text-sm">
+                  <thead>
+                    <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wide text-zinc-500">
+                      <th className="px-5 py-2.5 text-left font-medium">Month</th><th className="px-3 py-2.5 text-right font-medium">Taxable</th>
+                      <th className="px-3 py-2.5 text-right font-medium">CGST</th><th className="px-3 py-2.5 text-right font-medium">SGST</th><th className="px-5 py-2.5 text-right font-medium">IGST</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800/70 tabular-nums">
+                    {gstMonths.map((m) => (
+                      <tr key={m.key}>
+                        <td className="px-5 py-2 text-zinc-300">{m.label} {m.key.slice(0, 4)}</td>
+                        <td className="px-3 py-2 text-right text-zinc-300">{inr(m.taxable)}</td>
+                        <td className="px-3 py-2 text-right text-zinc-400">{inr(m.cgst)}</td>
+                        <td className="px-3 py-2 text-right text-zinc-400">{inr(m.sgst)}</td>
+                        <td className="px-5 py-2 text-right text-zinc-400">{inr(m.igst)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Panel>
         </div>
 
@@ -106,7 +113,7 @@ export default async function ReportsPage() {
             {top.map(([id, total]) => (
               <li key={id}>
                 <div className="flex justify-between gap-2 text-sm"><span className="truncate text-zinc-200">{name.get(id)}</span><span className="tabular-nums text-zinc-400">{inr(total)}</span></div>
-                <div className="mt-1 h-1 rounded-full bg-zinc-800"><div className="h-1 rounded-full bg-emerald-500/70" style={{ width: `${(total / top[0][1]) * 100}%` }} /></div>
+                <div className="mt-1 h-1 rounded-full bg-zinc-800"><div className="h-1 rounded-full bg-emerald-500/70" style={{ width: `${topClientBarPercent(total, topMax)}%` }} /></div>
               </li>
             ))}
             {!top.length && <li className="text-sm text-zinc-500">No invoices this year yet.</li>}
