@@ -1,25 +1,25 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createPBAdminClient } from "@/lib/pb/server";
-import { cleanClient, listClients } from "@/lib/data";
-import { asOwner, body } from "@/lib/api";
-import { validateGstin } from "@/lib/gst";
+import { listClients } from "@/lib/data";
+import { asOwner, body, fail } from "@/lib/api";
 import { invalidateInsights } from "@/lib/ai/insights";
+import { createOwnerClient, listOwnerClients } from "@/lib/clients-workflow";
+import type { Client } from "@/lib/types";
 
 export async function GET() {
-  return asOwner(async (owner) => NextResponse.json({ clients: await listClients(owner.id) }));
+  return asOwner(async (owner) => {
+    const result = await listOwnerClients(owner, { listClients });
+    return result.ok ? NextResponse.json(result.body, { status: result.status }) : fail(result.error, result.status);
+  });
 }
 
 export async function POST(req: NextRequest) {
   return asOwner(async (owner) => {
-    const c = cleanClient(await body(req));
-    if (c.gst_number) {
-      const g = validateGstin(c.gst_number);
-      if (!g.ok) return NextResponse.json({ error: `GSTIN: ${g.error}` }, { status: 400 });
-      c.state ||= g.state;
-    }
     const pb = await createPBAdminClient();
-    const client = await pb.collection("clients").create({ ...c, user: owner.id, source: "manual" });
-    invalidateInsights(owner.id);
-    return NextResponse.json({ client }, { status: 201 });
+    const result = await createOwnerClient(owner, await body(req), {
+      createClient: (data) => pb.collection("clients").create(data) as unknown as Promise<Client>,
+      invalidateInsights,
+    });
+    return result.ok ? NextResponse.json(result.body, { status: result.status }) : fail(result.error, result.status);
   });
 }

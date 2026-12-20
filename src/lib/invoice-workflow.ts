@@ -1,5 +1,6 @@
 import { chooseTone, whatsappLink, withLink, type Language, type Tone } from "./ai/reminders.ts";
 import { todayIST } from "./dates.ts";
+import { computeTotals, supplyType } from "./gst.ts";
 import {
   DEMO_EMAIL_DOMAIN,
   effectiveStatus,
@@ -9,8 +10,9 @@ import {
   thankYouMessage,
 } from "./invoice-state.ts";
 import { invoiceMessage } from "./messages.ts";
-import type { Client, Invoice, InvoiceItem, InvoiceStatus, Message, Profile } from "./types.ts";
+import type { Client, Invoice, InvoiceItem, InvoiceStatus, Message, Profile, Source } from "./types.ts";
 import { formatCurrency } from "./utils.ts";
+import { cleanInvoice, InputError, type InvoiceInput } from "./validation.ts";
 
 export type ActionResult<T> =
   | { ok: true; status: number; body: T }
@@ -317,4 +319,215 @@ export async function handleReminder(
     status: 200,
     body: { text: draft.text, ai: draft.ai, tone, suggested, language, preview: withLink(draft.text, link) },
   };
+}
+
+export interface OwnedInvoiceBundleDeps {
+  getInvoiceById: (id: string) => Promise<Invoice>;
+  getItems: (invoiceId: string) => Promise<InvoiceItem[]>;
+  getClientById: (clientId: string) => Promise<Client>;
+  getMessages: (invoiceId: string) => Promise<Message[]>;
+  today?: string;
+}
+
+export async function resolveOwnedInvoiceBundle(
+  userId: string,
+  id: string,
+  deps: OwnedInvoiceBundleDeps,
+): Promise<OwnedInvoiceRecord | null> {
+  if (!isValidRecordId(id)) return null;
+  let inv: Invoice;
+  try {
+    inv = await deps.getInvoiceById(id);
+  } catch {
+    return null;
+  }
+  if (inv.user !== userId) return null;
+  const [items, client, messages] = await Promise.all([
+    deps.getItems(id),
+    deps.getClientById(inv.client),
+    deps.getMessages(id),
+  ]);
+  if (client.user !== userId) return null;
+  return {
+    invoice: { ...inv, status: effectiveStatus(inv, deps.today) },
+    items,
+    client,
+    messages,
+  };
+}
+
+export interface CreateInvoiceRow {
+  user: string;
+  client: string;
+  invoice_number: string;
+  status: "draft" | "sent";
+  invoice_date: string;
+  due_date: string;
+  gst_rate: number;
+  supply_type: "intra" | "inter";
+  subtotal: number;
+  gst_amount: number;
+  cgst_amount: number;
+  sgst_amount: number;
+  igst_amount: number;
+  total: number;
+  notes: string;
+  terms: string;
+  source: Source;
+  sent_at: string;
+  reminder_count: 0;
+}
+
+export interface CreateInvoiceItemRow {
+  invoice: string;
+  description: string;
+  hsn_sac: string;
+  quantity: number;
+  rate: number;
+  amount: number;
+  sort_order: number;
+}
+
+export interface CreateInvoiceRecordDeps {
+  getClient: (userId: string, id: string) => Promise<Client | null>;
+  getUserNumbering: (userId: string) => Promise<{ invoice_counter?: unknown; invoice_prefix?: unknown }>;
+  updateUserCounter: (userId: string, counter: number) => Promise<unknown>;
+  createInvoice: (data: CreateInvoiceRow) => Promise<Invoice>;
+  createItems: (items: CreateInvoiceItemRow[]) => Promise<unknown>;
+  invalidateInsights: (userId: string) => void;
+  now?: () => Date;
+}
+
+export async function createInvoiceRecord(
+  owner: Profile,
+  input: InvoiceInput,
+  status: "draft" | "sent",
+  deps: CreateInvoiceRecordDeps,
+): Promise<Invoice> {
+  const client = await deps.getClient(owner.id, input.client);
+  if (!client) throw new InputError("That client doesn't exist.");
+  const now = (deps.now ?? (() => new Date()))();
+  const fresh = await deps.getUserNumbering(owner.id);
+  const n = (Number(fresh.invoice_counter) || 0) + 1;
+  await deps.updateUserCounter(owner.id, n);
+  const prefix = (fresh.invoice_prefix as string) || "INV";
+  const invoiceNumber = `${prefix}-${now.getFullYear()}-${String(n).padStart(3, "0")}`;
+
+  const supply = supplyType(owner.gst_number, owner.state, client.gst_number, client.state);
+  const totals = computeTotals(input.items, input.gst_rate, supply);
+  const invoice = await deps.createInvoice({
+    user: owner.id,
+    client: client.id,
+    invoice_number: invoiceNumber,
+    status,
+    invoice_date: input.invoice_date,
+    due_date: input.due_date,
+    gst_rate: input.gst_rate,
+    supply_type: supply,
+    ...totals,
+    notes: input.notes,
+    terms: input.terms,
+    source: input.source,
+    sent_at: status === "sent" ? now.toISOString() : "",
+    reminder_count: 0,
+  });
+  await deps.createItems(
+    input.items.map((it, i) => ({
+      invoice: invoice.id,
+      description: it.description,
+      hsn_sac: it.hsn_sac ?? "",
+      quantity: it.quantity,
+      rate: it.rate,
+      amount: Math.round(it.quantity * it.rate * 100) / 100,
+      sort_order: i,
+    })),
+  );
+  deps.invalidateInsights(owner.id);
+  return invoice;
+}
+
+export async function listOwnerInvoices(
+  owner: Profile,
+  deps: { listInvoices: (userId: string) => Promise<Invoice[]> },
+): Promise<ActionResult<{ invoices: Invoice[] }>> {
+  return { ok: true, status: 200, body: { invoices: await deps.listInvoices(owner.id) } };
+}
+
+export interface CreateOwnerInvoiceDeps {
+  createInvoice: (owner: Profile, input: InvoiceInput, status: "draft") => Promise<Invoice>;
+  today?: string;
+}
+
+export async function createOwnerInvoice(
+  owner: Profile,
+  body: Record<string, unknown>,
+  deps: CreateOwnerInvoiceDeps,
+): Promise<ActionResult<{ invoice: Invoice }>> {
+  try {
+    const input = cleanInvoice(body, deps.today);
+    const invoice = await deps.createInvoice(owner, input, "draft");
+    return { ok: true, status: 201, body: { invoice } };
+  } catch (err) {
+    if (err instanceof InputError) {
+      return { ok: false, status: 400, error: err.message };
+    }
+    throw err;
+  }
+}
+
+export async function getOwnerInvoice(
+  owner: Profile,
+  id: string,
+  deps: { getInvoice: (userId: string, id: string) => Promise<OwnedInvoiceRecord | null> },
+): Promise<ActionResult<OwnedInvoiceRecord>> {
+  const found = await deps.getInvoice(owner.id, id);
+  if (!found) return { ok: false, status: 404, error: "Not found" };
+  return { ok: true, status: 200, body: found };
+}
+
+export interface PatchOwnerInvoiceDeps {
+  getInvoice: (userId: string, id: string) => Promise<OwnedInvoiceRecord | null>;
+  setStatus: (userId: string, id: string, status: InvoiceStatus, extra?: Record<string, unknown>) => Promise<void>;
+}
+
+export async function patchOwnerInvoice(
+  owner: Profile,
+  id: string,
+  body: Record<string, unknown>,
+  deps: PatchOwnerInvoiceDeps,
+): Promise<ActionResult<{ ok: true }>> {
+  const found = await deps.getInvoice(owner.id, id);
+  if (!found) return { ok: false, status: 404, error: "Not found" };
+  const { invoice } = found;
+  const action = body.action;
+  if (action === "cancel" && invoice.status !== "paid") {
+    await deps.setStatus(owner.id, invoice.id, "cancelled");
+  } else if (action === "reopen" && invoice.status === "payment_pending") {
+    // The client said they paid but nothing arrived.
+    await deps.setStatus(owner.id, invoice.id, "sent", { claimed_at: "" });
+  } else {
+    return { ok: false, status: 400, error: "That change isn't allowed for this invoice." };
+  }
+  return { ok: true, status: 200, body: { ok: true } };
+}
+
+export interface DeleteOwnerInvoiceDeps {
+  getInvoice: (userId: string, id: string) => Promise<OwnedInvoiceRecord | null>;
+  deleteInvoice: (id: string) => Promise<unknown>;
+  invalidateInsights: (userId: string) => void;
+}
+
+export async function deleteOwnerInvoice(
+  owner: Profile,
+  id: string,
+  deps: DeleteOwnerInvoiceDeps,
+): Promise<ActionResult<{ ok: true }>> {
+  const found = await deps.getInvoice(owner.id, id);
+  if (!found) return { ok: false, status: 404, error: "Not found" };
+  if (found.invoice.status !== "draft") {
+    return { ok: false, status: 400, error: "Only drafts can be deleted. Cancel a sent invoice instead." };
+  }
+  await deps.deleteInvoice(found.invoice.id);
+  deps.invalidateInsights(owner.id);
+  return { ok: true, status: 200, body: { ok: true } };
 }
