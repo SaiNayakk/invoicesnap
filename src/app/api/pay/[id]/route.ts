@@ -16,7 +16,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       const inv = (await pb.collection("invoices").getOne(invoiceId)) as unknown as Invoice;
       const [user, client, items] = await Promise.all([
         pb.collection("users").getOne(inv.user, { fields: "business_name,upi_id,city" }),
-        pb.collection("clients").getOne(inv.client, { fields: "name" }),
+        pb.collection("clients").getOne(inv.client, { fields: "name,user" }),
         pb.collection("invoice_items").getFullList({
           filter: pb.filter("invoice = {:i}", { i: invoiceId }),
           sort: "sort_order",
@@ -26,7 +26,7 @@ export async function GET(req: NextRequest, { params }: Params) {
       return {
         invoice: inv,
         user: user as unknown as { business_name?: string; upi_id?: string; city?: string },
-        client: client as unknown as { name: string },
+        client: client as unknown as { name: string; user?: string },
         items: items as unknown as Array<Pick<InvoiceItem, "description" | "quantity" | "rate" | "amount">>,
       };
     },
