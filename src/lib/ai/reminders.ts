@@ -85,7 +85,7 @@ export function verifyReminderText(message: string, facts: string[], invoiceTota
   }
   if (invoiceTotal !== undefined) {
     const normalized = message.replace(/(?<=\d),(?=\d)/g, "");
-    const currencyMatches = normalized.matchAll(/(?:₹|rs\.?|inr)\s*(\d+(?:\.\d+)?)/gi);
+    const currencyMatches = normalized.matchAll(/(?:₹|\brs\.?|\binr)\s*(\d+(?:\.\d+)?)/gi);
     for (const m of currencyMatches) {
       if (Math.abs(Number(m[1]) - invoiceTotal) > 0.01) return false;
     }

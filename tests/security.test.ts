@@ -228,6 +228,12 @@ test("verifyReminderText and draftReminder reject prompt-injected amounts, URLs,
   // Missing or duplicate {link} rejected
   assert.equal(verifyReminderText("Hi Studio 24, please pay ₹5,900 for INV-2026-012.", facts, inv.total), false);
   assert.equal(verifyReminderText("Pay ₹5,900: {link} or {link}", facts, inv.total), false);
+  // Words ending in "rs" / "inr" before a number are not read as a currency amount
+  assert.equal(
+    verifyReminderText("Hi Studio 24, ₹5,900 for INV-2026-012 is yours 12 days overdue: {link}", facts, inv.total),
+    true,
+  );
+  assert.equal(verifyReminderText("Hi Studio 24, Rs. 99 is due: {link}", facts, inv.total), false);
 
   // draftReminder falls back to fixed template when compose returns injected output
   const fallback = await draftReminder({
