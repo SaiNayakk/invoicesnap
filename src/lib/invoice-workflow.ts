@@ -62,7 +62,7 @@ export async function confirmInvoicePayment(
 export interface PublicPayData {
   invoice: Invoice;
   user: { business_name?: string; upi_id?: string; city?: string };
-  client: { name: string };
+  client: { name: string; user?: string };
   items: Array<Pick<InvoiceItem, "description" | "quantity" | "rate" | "amount">>;
 }
 
@@ -101,7 +101,7 @@ export async function getPublicPayInvoice(
   }
   try {
     const { invoice: inv, user, client, items } = await deps.loadPayData(id);
-    if (inv.status === "draft" || inv.status === "cancelled") {
+    if (inv.status === "draft" || inv.status === "cancelled" || (client.user !== undefined && client.user !== inv.user)) {
       return { ok: false, status: 404, error: "Invoice not found" };
     }
     return {

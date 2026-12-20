@@ -79,7 +79,7 @@ export async function handleRegister(
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
   const password = typeof body.password === "string" ? body.password : "";
   const businessName = typeof body.business_name === "string" ? body.business_name.trim().slice(0, 80) : "";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.endsWith(".invalid")) {
     return { ok: false, status: 400, error: "Please enter a valid email." };
   }
   if (password.length < 8) {

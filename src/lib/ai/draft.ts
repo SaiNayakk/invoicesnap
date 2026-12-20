@@ -5,6 +5,7 @@
  */
 
 import { addDays } from "../dates.ts";
+import { GST_SLABS } from "../gst.ts";
 
 export interface DraftClient { id: string; name: string; phone: string }
 export interface ExtractionLike {
@@ -62,6 +63,9 @@ const NOTES: Record<string, string> = {
   description_unverified: "Worded differently from the message. Check it.",
 };
 
+const isIsoDate = (d: unknown): d is string =>
+  typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
+
 export function buildDraft(x: ExtractionLike, clients: DraftClient[], today: string, defaultDueDays: number): Draft {
   const warnings: string[] = [];
   const m = x.client.name || x.client.phone ? matchClient(x.client.name, x.client.phone, clients) : null;
@@ -69,25 +73,41 @@ export function buildDraft(x: ExtractionLike, clients: DraftClient[], today: str
   if (m && m.score < 1 && m.client.name.toLowerCase() !== x.client.name.toLowerCase()) matchNote = `Matched "${x.client.name}" to ${m.client.name}.`;
   if (!m && !x.client.name) warnings.push("No client named in the message. Pick one.");
 
-  const due = x.due_date && x.due_date >= today ? x.due_date : addDays(today, x.due_in_days ?? defaultDueDays);
-  if (x.flags.includes("due_unverified")) warnings.push("The due date in the message wasn't clear, so your default terms were used.");
-  if (x.flags.includes("gst_rate_invalid")) warnings.push("The GST rate mentioned isn't a valid slab. Please pick one.");
+  const dueDays = typeof x.due_in_days === "number" && Number.isFinite(x.due_in_days)
+    ? Math.max(0, Math.min(365, Math.round(x.due_in_days)))
+    : defaultDueDays;
+  const due = isIsoDate(x.due_date) && x.due_date >= today ? x.due_date : addDays(today, dueDays);
+  const validItems = x.items
+    .filter((it) =>
+      typeof it?.description === "string"
+      && it.description.trim().length > 0
+      && Number.isFinite(it.quantity) && it.quantity > 0 && it.quantity <= 100_000
+      && Number.isFinite(it.rate) && it.rate >= 0 && it.rate <= 10_000_000,
+    )
+    .slice(0, 50);
+  const gstValid = x.gst_rate === null || (GST_SLABS as readonly number[]).includes(x.gst_rate);
+  const gstRate = gstValid ? (x.gst_rate ?? 0) : 0;
+
+  if (x.flags.includes("due_unverified") || (x.due_date && !isIsoDate(x.due_date))) {
+    warnings.push("The due date in the message wasn't clear, so your default terms were used.");
+  }
+  if (x.flags.includes("gst_rate_invalid") || !gstValid) warnings.push("The GST rate mentioned isn't a valid slab. Please pick one.");
   if (x.flags.includes("client_not_in_message")) warnings.push("Couldn't find the client's name in the message.");
   if (x.dropped > 0) warnings.push(`${x.dropped} line${x.dropped === 1 ? "" : "s"} left out because the price wasn't in the message.`);
   if (x.flags.includes("from_photo")) warnings.push("Read from a photo. Check the amounts against it.");
-  if (!x.items.length) warnings.push("Couldn't find any items with prices. Try describing the work and the amount.");
+  if (!validItems.length) warnings.push("Couldn't find any items with prices. Try describing the work and the amount.");
 
   return {
     clientId: m?.client.id ?? null,
-    newClient: m ? null : x.client.name ? { name: x.client.name, phone: x.client.phone, email: x.client.email } : null,
+    newClient: m ? null : x.client.name ? { name: x.client.name.trim().slice(0, 80), phone: x.client.phone.slice(0, 20), email: x.client.email.slice(0, 120) } : null,
     matchNote,
-    items: x.items.map((it) => ({
-      description: it.description, quantity: it.quantity, rate: it.rate,
+    items: validItems.map((it) => ({
+      description: it.description.trim().slice(0, 120), quantity: it.quantity, rate: it.rate,
       note: it.flags.map((f) => NOTES[f]).filter(Boolean)[0] ?? null,
     })),
-    gstRate: x.gst_rate ?? 0,
+    gstRate,
     dueDate: due,
-    notes: x.notes,
+    notes: typeof x.notes === "string" ? x.notes.trim().slice(0, 500) : "",
     warnings,
   };
 }

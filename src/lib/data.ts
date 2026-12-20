@@ -9,7 +9,7 @@
 import { createPBAdminClient } from "@/lib/pb/server";
 import { addDays, todayIST } from "@/lib/dates";
 import { computeTotals, GST_SLABS, supplyType, type LineInput } from "@/lib/gst";
-import { DEMO_EMAIL_DOMAIN, effectiveStatus, isDemoUser } from "@/lib/invoice-state";
+import { DEMO_EMAIL_DOMAIN, effectiveStatus, isDemoUser, isValidRecordId } from "@/lib/invoice-state";
 import type { Client, Invoice, InvoiceItem, InvoiceStatus, Message, Profile, Source } from "@/lib/types";
 import { invalidateInsights } from "@/lib/ai/insights";
 
@@ -30,6 +30,7 @@ export async function listInvoices(userId: string): Promise<Invoice[]> {
 }
 
 export async function getInvoice(userId: string, id: string) {
+  if (!isValidRecordId(id)) return null;
   const pb = await createPBAdminClient();
   let inv: Invoice;
   try {
@@ -43,6 +44,7 @@ export async function getInvoice(userId: string, id: string) {
     pb.collection("clients").getOne(inv.client),
     pb.collection("invoice_messages").getFullList({ filter: pb.filter("invoice = {:i}", { i: id }), sort: "created" }),
   ]);
+  if ((client as unknown as Client).user !== userId) return null;
   return {
     invoice: { ...inv, status: effectiveStatus(inv) },
     items: items as unknown as InvoiceItem[],
@@ -52,6 +54,7 @@ export async function getInvoice(userId: string, id: string) {
 }
 
 export async function getClient(userId: string, id: string): Promise<Client | null> {
+  if (!isValidRecordId(id)) return null;
   const pb = await createPBAdminClient();
   try {
     const c = (await pb.collection("clients").getOne(id)) as unknown as Client;

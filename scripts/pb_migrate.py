@@ -69,7 +69,10 @@ SERVER_ONLY = {"list": None, "view": None, "create": None, "update": None, "dele
 USERS_SPEC = {
     "name": "users",
     "auth": True,
-    "rules": {"update": "id = @request.auth.id && @request.body.plan:isset = false"},
+    "rules": {
+        "create": "@request.body.plan:isset = false || @request.body.plan = 'free'",
+        "update": "id = @request.auth.id && @request.body.plan:isset = false",
+    },
     "fields": [
         text("business_name", max_len=80), text("logo_url"), text("address", max_len=200), text("city", max_len=60),
         text("state", max_len=60), text("pincode", max_len=10), text("phone", max_len=20),
@@ -98,7 +101,11 @@ COLLECTIONS = [
     },
     {
         "name": "invoices",
-        "rules": OWN,
+        "rules": {
+            **OWN,
+            "create": f"@request.auth.id != '' && {MINE} && client.user = @request.auth.id",
+            "update": f"{MINE} && client.user = @request.auth.id",
+        },
         "fields": [
             relation("user", USERS, required=True, cascade=True),
             relation("client", "clients", required=True, cascade=True),
@@ -237,7 +244,8 @@ def apply(pb: PB, overwrite_rules: bool) -> None:
     fields, changes = merge_fields(users["fields"], USERS_SPEC["fields"])
     patch = {"fields": fields} if changes else {}
     if overwrite_rules:
-        patch["updateRule"] = USERS_SPEC["rules"]["update"]
+        for k, v in USERS_SPEC["rules"].items():
+            patch[f"{k}Rule"] = v
     if patch:
         pb.call("PATCH", f"/api/collections/{users['id']}", patch)
     print(f"~ users: {', '.join(changes) or 'no new fields'}{'; rules synced' if overwrite_rules else ''}")
