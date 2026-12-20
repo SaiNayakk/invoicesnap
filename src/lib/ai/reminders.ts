@@ -3,11 +3,11 @@
  * only words it, and if its draft fails a check the fixed template is used.
  */
 
-import { daysBetween, formatDay } from "@/lib/dates";
-import { formatCurrency } from "@/lib/utils";
-import { greetName } from "@/lib/messages";
-import type { Client, Invoice, Profile } from "@/lib/types";
-import { ai } from "./client";
+import { daysBetween, formatDay } from "../dates.ts";
+import { formatCurrency } from "../utils.ts";
+import { greetName } from "../messages.ts";
+import type { Client, Invoice, Profile } from "../types.ts";
+import { ai } from "./client.ts";
 
 export type Tone = "friendly" | "firm" | "final";
 export type Language = "en" | "hinglish";

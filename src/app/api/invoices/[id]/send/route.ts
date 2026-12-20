@@ -1,8 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { getInvoice, isDemoUser, logMessage, setStatus } from "@/lib/data";
+import { getInvoice, logMessage, setStatus } from "@/lib/data";
 import { appUrl, asOwner, fail } from "@/lib/api";
-import { invoiceMessage } from "@/lib/messages";
-import { whatsappLink } from "@/lib/ai/reminders";
+import { sendInvoice } from "@/lib/invoice-workflow";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -13,17 +12,11 @@ type Params = { params: Promise<{ id: string }> };
  */
 export async function POST(req: NextRequest, { params }: Params) {
   return asOwner(async (owner) => {
-    const found = await getInvoice(owner.id, (await params).id);
-    if (!found) return fail("Not found", 404);
-    const { invoice, client } = found;
-    if (["paid", "cancelled"].includes(invoice.status)) return fail("This invoice is already closed.");
-    if (!client.phone) return fail(`Add a phone number for ${client.name} first.`);
-    const text = invoiceMessage(invoice, client, owner, `${appUrl(req)}/pay/${invoice.id}`);
-    if (invoice.status === "draft") await setStatus(owner.id, invoice.id, "sent", { sent_at: new Date().toISOString() });
-    await logMessage({
-      user: owner.id, client: client.id, invoice: invoice.id, kind: "invoice",
-      channel: isDemoUser(owner) ? "demo" : "whatsapp_link", body: text, tone: "", ai_written: false,
+    const result = await sendInvoice(owner, (await params).id, appUrl(req), {
+      getInvoice,
+      setStatus,
+      logMessage,
     });
-    return NextResponse.json({ ok: true, text, whatsapp: whatsappLink(client.phone, text), demo: isDemoUser(owner) });
+    return result.ok ? NextResponse.json(result.body, { status: result.status }) : fail(result.error, result.status);
   });
 }
