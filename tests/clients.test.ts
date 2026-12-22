@@ -137,6 +137,7 @@ test("clients routes require authentication (401) before accessing database", as
             return db.getClient(u, id);
           },
           updateClient: db.updateClient,
+          invalidateInsights: db.invalidateInsights,
         },
       ),
   ]) {
@@ -307,4 +308,6 @@ test("updateOwnerClient enforces ownership (404), validates input (400), and upd
     assert.equal(updated.body.client.gst_number, VALID_GSTIN_MH);
     assert.equal(updated.body.client.state, "Maharashtra");
   }
+  // A successful edit refreshes insights; the rejected edits above did not.
+  assert.deepEqual(db.invalidations, ["ownerA123456789"]);
 });

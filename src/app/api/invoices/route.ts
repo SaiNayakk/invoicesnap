@@ -10,7 +10,7 @@ export async function GET() {
   });
 }
 
-/** Create a draft, or a sent invoice when `send` is true (the client then gets it on WhatsApp). */
+/** Create a draft. Sending happens separately, via POST /api/invoices/[id]/send. */
 export async function POST(req: NextRequest) {
   return asOwner(async (owner) => {
     const result = await createOwnerInvoice(owner, await body(req), { createInvoice });
