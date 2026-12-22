@@ -16,7 +16,9 @@ export async function updateOwnerProfile(
   for (const field of PROFILE_FIELDS) {
     if (!(field in body)) continue;
     if (field === "default_due_days") {
-      const n = Number(body[field]);
+      const raw = body[field];
+      // Number("") and Number(null) are 0, so an emptied field would silently save 0 days.
+      const n = typeof raw === "number" || (typeof raw === "string" && raw.trim() !== "") ? Number(raw) : Number.NaN;
       if (!Number.isInteger(n) || n < 0 || n > 120) {
         return { ok: false, status: 400, error: "Payment terms must be 0 to 120 days." };
       }

@@ -68,6 +68,7 @@ export async function createOwnerClient(
 export interface UpdateClientDeps {
   getClient: (userId: string, id: string) => Promise<Client | null>;
   updateClient: (id: string, data: CleanedClient) => Promise<Client>;
+  invalidateInsights: (userId: string) => void;
 }
 
 export async function updateOwnerClient(
@@ -81,5 +82,7 @@ export async function updateOwnerClient(
   const parsed = parseAndValidateClient(body);
   if (!parsed.ok) return parsed;
   const client = await deps.updateClient(existing.id, parsed.body);
+  // Insights cache client details (e.g. GSTIN), so an edit must refresh them.
+  deps.invalidateInsights(owner.id);
   return { ok: true, status: 200, body: { client } };
 }

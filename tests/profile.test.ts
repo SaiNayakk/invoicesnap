@@ -59,7 +59,7 @@ test("updateOwnerProfile rejects invalid due days, GSTIN, UPI ID, and invoice pr
     dbCalls++;
   };
 
-  for (const badDays of [-1, 121, 15.5, "abc", NaN]) {
+  for (const badDays of [-1, 121, 15.5, "abc", NaN, "", "  ", null, true, false]) {
     const res = await updateOwnerProfile(owner, { default_due_days: badDays }, { updateUser });
     assert.deepEqual(res, { ok: false, status: 400, error: "Payment terms must be 0 to 120 days." });
   }
@@ -167,4 +167,17 @@ test("updateOwnerProfile whitelists fields, normalizes values, infers state from
     userId: demoOwner.id,
     patch: { gst_number: VALID_GSTIN_KA, state: "Goa", default_due_days: 120, city: "" },
   });
+});
+
+test("updateOwnerProfile accepts zero payment terms (due on receipt)", async () => {
+  for (const zero of [0, "0"]) {
+    const patches: Array<Record<string, string | number>> = [];
+    const res = await updateOwnerProfile(makeOwner(), { default_due_days: zero }, {
+      updateUser: async (_id, patch) => {
+        patches.push(patch);
+      },
+    });
+    assert.equal(res.ok, true);
+    assert.deepEqual(patches, [{ default_due_days: 0 }]);
+  }
 });
