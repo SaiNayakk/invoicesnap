@@ -1,10 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { asOwner, fail } from "@/lib/api";
+import { handleBriefGet, handleBriefPost } from "@/lib/ai-handlers";
 import { listClients, listInvoices } from "@/lib/data";
 import { getInsights } from "@/lib/ai/insights";
 import { getBrief } from "@/lib/ai/brief";
 import { ensureTenant } from "@/lib/ai/tenant";
-import { tenantOf } from "@/lib/owner";
 import { clientIp, rateLimit } from "@/lib/rate-limit";
 
 async function load(userId: string) {
@@ -15,23 +15,15 @@ async function load(userId: string) {
 /** The stored summary if the numbers haven't changed, else just the facts. Never calls the model. */
 export async function GET() {
   return asOwner(async (owner) => {
-    const d = await load(owner.id);
-    return NextResponse.json(await getBrief({ userId: owner.id, tenant: tenantOf(owner.id), ...d, generate: false }));
+    const result = await handleBriefGet(owner, { load, getBrief });
+    return result.ok ? NextResponse.json(result.body, { status: result.status }) : fail(result.error, result.status);
   });
 }
 
 /** Writes the summary (one model call), unless an identical set of facts was already summarised. */
 export async function POST(req: NextRequest) {
   return asOwner(async (owner) => {
-    if (!rateLimit(`brief:${owner.id}`, 6, 60 * 60_000) || !rateLimit(`brief-ip:${clientIp(req)}`, 12, 60 * 60_000)) {
-      return fail("Please try again in a little while.", 429);
-    }
-    await ensureTenant(owner);
-    const d = await load(owner.id);
-    try {
-      return NextResponse.json(await getBrief({ userId: owner.id, tenant: tenantOf(owner.id), ...d, generate: true }));
-    } catch {
-      return fail("The summary can't be written right now. The numbers below are still current.", 503);
-    }
+    const result = await handleBriefPost(owner, clientIp(req), { load, getBrief, rateLimit, ensureTenant });
+    return result.ok ? NextResponse.json(result.body, { status: result.status }) : fail(result.error, result.status);
   });
 }
