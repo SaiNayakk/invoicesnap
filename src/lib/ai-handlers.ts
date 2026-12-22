@@ -1,6 +1,6 @@
 import { AIUnavailable, type Extraction } from "./ai/client.ts";
 import { buildDraft, type Draft, type DraftClient } from "./ai/draft.ts";
-import { resolveBrief, type Brief, type BriefStoreDeps } from "./ai/brief-logic.ts";
+import type { Brief } from "./ai/brief-logic.ts";
 import type { Insights } from "./ai/insights.ts";
 import { todayIST } from "./dates.ts";
 import { tenantOf } from "./invoice-state.ts";
@@ -47,11 +47,6 @@ export async function handleBriefPost(owner: Profile, ip: string, deps: BriefPos
   } catch {
     return { ok: false, status: 503, error: "The summary can't be written right now. The numbers below are still current." };
   }
-}
-
-export function createBriefStoreRunner(deps: BriefStoreDeps) {
-  return (opts: { userId: string; tenant: string; ins: Insights; invoices: Invoice[]; clients: Client[]; generate: boolean }) =>
-    resolveBrief(opts, deps);
 }
 
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];

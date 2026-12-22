@@ -491,3 +491,42 @@ test("draftReminder falls back to template when AI service is unavailable", asyn
   assert.match(res.text, /INV-2026-001/);
   assert.match(res.text, /\{link\}/);
 });
+
+test("malformed JSON from AI service on 200 OK: brief falls back to 503, extract throws", async () => {
+  const owner = makeOwner();
+  const badJsonClient = createAiClient({
+    baseUrl: "https://ai.example.com",
+    token: "secret-tok",
+    fetchFn: async () => new Response("not-valid-json{", { status: 200, headers: { "Content-Type": "application/json" } }),
+  });
+
+  // The extract route has no shape check on a 200 body: the handler throws and the
+  // route's generic error handling answers. Pinned here so a change is deliberate.
+  await assert.rejects(
+    handleAiExtract(owner, { text: "Bill Sneha 5000" }, "1.2.3.4", {
+      rateLimit: () => true,
+      ensureTenant: async () => {},
+      extract: badJsonClient.extract,
+      listClients: async () => [],
+      today: "2026-09-28",
+    }),
+    TypeError,
+  );
+
+  const briefRes = await handleBriefPost(owner, "1.2.3.4", {
+    load: async () => ({ ins: makeInsights(), invoices: [makeInvoice()], clients: [makeClient()] }),
+    getBrief: (opts) =>
+      resolveBrief(opts, {
+        getCached: async () => null,
+        saveCached: async () => {},
+        generateBrief: badJsonClient.brief,
+      }),
+    rateLimit: () => true,
+    ensureTenant: async () => {},
+  });
+  assert.deepEqual(briefRes, {
+    ok: false,
+    status: 503,
+    error: "The summary can't be written right now. The numbers below are still current.",
+  });
+});

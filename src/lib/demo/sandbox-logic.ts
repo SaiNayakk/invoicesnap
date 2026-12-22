@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "crypto";
 import type { AuthSession } from "../auth-handlers.ts";
 import { addDays, todayIST } from "../dates.ts";
 import { computeTotals, supplyType } from "../gst.ts";
-import { DEMO_EMAIL_DOMAIN } from "../invoice-state.ts";
+import { DEMO_EMAIL_DOMAIN, tenantOf } from "../invoice-state.ts";
 import { greetName } from "../messages.ts";
 import type { Profile } from "../types.ts";
 import { formatCurrency } from "../utils.ts";
@@ -84,7 +84,7 @@ export async function cleanupExpiredWithDeps(deps: SandboxCleanupDeps) {
   const expired = await deps.listExpiredSessions(pbDate(now));
   for (const s of expired) {
     if (s.user_id) {
-      await deps.deleteTenant(`u-${s.user_id}`).catch(() => {});
+      await deps.deleteTenant(tenantOf(s.user_id)).catch(() => {});
       await deps.deleteUser(s.user_id).catch(() => {});
     }
     await deps.deleteSession(s.id).catch(() => {});
