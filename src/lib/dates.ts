@@ -28,9 +28,12 @@ export function dateOf(v: string): string {
   return Number.isNaN(t) ? v.slice(0, 10) : todayIST(t);
 }
 
+// Building a formatter costs far more than using one, and lists format hundreds of dates.
+const DAY_MONTH = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+const DAY_MONTH_YEAR = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
 export function formatDay(d: string, withYear = false): string {
-  return new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", ...(withYear ? { year: "numeric" } : {}), timeZone: "UTC" })
-    .format(new Date(`${dateOf(d)}T00:00:00Z`));
+  return (withYear ? DAY_MONTH_YEAR : DAY_MONTH).format(new Date(`${dateOf(d)}T00:00:00Z`));
 }
 
 /** Indian financial year label and bounds for a date: 2026-09-28 -> FY 2026-27. */
