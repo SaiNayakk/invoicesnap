@@ -140,6 +140,8 @@ COLLECTIONS = [
             number("amount", required=True),
             number("sort_order", only_int=True),
         ],
+        # Opening an invoice, and cascading a delete, look items up by invoice.
+        "indexes": ["CREATE INDEX idx_invoice_items_invoice ON invoice_items (invoice)"],
     },
     {
         # Everything sent to a client (invoice, reminder, thank-you). Written by the server.
@@ -157,7 +159,10 @@ COLLECTIONS = [
             # When it was sent. Usually equals `created`; demo sandboxes shift it when time is fast-forwarded.
             text("at"),
         ],
-        "indexes": ["CREATE INDEX idx_invoice_messages_user ON invoice_messages (user, client)"],
+        "indexes": [
+            "CREATE INDEX idx_invoice_messages_user ON invoice_messages (user, client)",
+            "CREATE INDEX idx_invoice_messages_invoice ON invoice_messages (invoice)",
+        ],
     },
     {
         # Cached weekly money summaries. Written by the server only.
