@@ -419,33 +419,42 @@ function rng(seed: number) {
   };
 }
 
-function draw(samples: Sample[], u: number): number {
-  const total = samples.reduce((t, x) => t + x.w, 0);
-  let acc = 0;
+/** An open invoice's possible payment days (counted from today), ready to be drawn from many times. */
+function payDays(samples: Sample[], due: string, today: string) {
+  const days: number[] = [], upTo: number[] = [];
+  const offset = daysBetween(today, due);
+  let total = 0;
   for (const x of samples) {
-    acc += x.w;
-    if (acc >= u * total) return x.d;
+    total += x.w;
+    upTo.push(total);
+    days.push(Math.max(0, offset + x.d));
   }
-  return samples[samples.length - 1].d;
+  return (u: number) => days[Math.min(lowerBound(upTo, u * total, self), days.length - 1)];
 }
 
-const pct = (xs: number[], q: number) => {
-  const s = [...xs].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(q * s.length))] ?? 0;
+/** Value at each quantile. */
+const pcts = (xs: number[], qs: number[]) => {
+  const s = Float64Array.from(xs).sort();
+  return qs.map((q) => s[Math.min(s.length - 1, Math.floor(q * s.length))] ?? 0);
 };
 
 /** Money expected in each of the next `weeks` weeks, simulated 500 times from each client's history. */
 export function forecastCash(model: PayModel, open: PayInvoice[], today: string, weeks = 6, runs = 500): Forecast {
   const r = rng(open.length * 7919 + Number(today.replaceAll("-", "")));
-  const pools = open.map((inv) => ({ inv, s: conditional(pool(model, inv.client), daysBetween(inv.due_date, today)) }));
+  const draws = open.map((inv) => ({
+    total: inv.total,
+    day: inv.status === "payment_pending"
+      ? (u: number) => Math.floor(u * 2)
+      : payDays(conditional(pool(model, inv.client), daysBetween(inv.due_date, today)), inv.due_date, today),
+  }));
   const byWeek: number[][] = Array.from({ length: weeks }, () => []);
   const in30: number[] = [];
   let later = 0;
   for (let k = 0; k < runs; k++) {
     const sums = new Array(weeks).fill(0);
     let month = 0;
-    for (const { inv, s } of pools) {
-      const day = inv.status === "payment_pending" ? Math.floor(r() * 2) : Math.max(0, daysBetween(today, addDays(inv.due_date, draw(s, r()))));
+    for (const inv of draws) {
+      const day = inv.day(r());
       const wk = Math.floor(day / 7);
       if (wk < weeks) sums[wk] += inv.total;
       else later += inv.total / runs;
@@ -454,12 +463,16 @@ export function forecastCash(model: PayModel, open: PayInvoice[], today: string,
     sums.forEach((v, i) => byWeek[i].push(v));
     in30.push(month);
   }
+  const range = (xs: number[]) => {
+    const [p10, p50, p90] = pcts(xs, [0.1, 0.5, 0.9]);
+    return { p10, p50, p90 };
+  };
   return {
     weeks: byWeek.map((xs, i) => ({
-      start: addDays(today, i * 7), p10: pct(xs, 0.1), p50: pct(xs, 0.5), p90: pct(xs, 0.9),
+      start: addDays(today, i * 7), ...range(xs),
       expected: xs.reduce((a, b) => a + b, 0) / xs.length,
     })),
-    next30: { p10: pct(in30, 0.1), p50: pct(in30, 0.5), p90: pct(in30, 0.9) },
+    next30: range(in30),
     later,
     open: open.reduce((s, i) => s + i.total, 0),
   };

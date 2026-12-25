@@ -1,8 +1,9 @@
 /**
  * Everything the dashboard needs from the payment model, computed once per
  * user and cached until their invoices change. The backtest replays a year of
- * history, so it's the expensive part; it runs in well under 100 ms for a
- * typical freelancer but is still worth not repeating on every page view.
+ * history, so it's the expensive part: a few tens of milliseconds for a typical
+ * freelancer, on the server's only thread, so still worth not repeating on
+ * every page view.
  */
 
 import { createPBAdminClient } from "@/lib/pb/server";
