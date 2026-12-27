@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backtest, fitPayModel, forecastCash, predictPayment, type PayInvoice } from "../src/lib/ai/payments.ts";
+import { backtest, features, fitPayModel, forecastCash, predictPayment, trainingRows, type PayInvoice } from "../src/lib/ai/payments.ts";
 import { DEMO_CLIENTS, simulateHistory } from "../src/lib/demo/simulate.ts";
 import { computeTotals, supplyType, validateGstin } from "../src/lib/gst.ts";
 import { addDays } from "../src/lib/dates.ts";
@@ -75,4 +75,20 @@ test("forecast bands are ordered and account for open money", () => {
   const expectedTotal = f.weeks.reduce((s, w) => s + w.expected, 0) + f.later;
   assert.ok(Math.abs(expectedTotal - f.open) < f.open * 0.01 + 1);
   assert.deepEqual(forecastCash(fitPayModel(invoices, TODAY), open, TODAY), f, "deterministic");
+});
+
+test("replaying history gives exactly what refitting on each day would", () => {
+  for (const seed of [3, 4]) {
+    const { invoices, gst } = history(seed);
+    // Many payments on the same day, so ties between equal dates are covered too.
+    const tied = invoices.map((i) => (i.paid_at ? { ...i, paid_at: `${i.paid_at.slice(0, 8)}28` } : i));
+    for (const invs of [invoices, tied, invoices.slice(0, 6)]) {
+      const issued = [...invs].sort((a, b) => (a.invoice_date < b.invoice_date ? -1 : 1));
+      const resolved = issued.filter((i) => i.paid_at || addDays(i.due_date, 7) < TODAY);
+      const refit = resolved.map((i) =>
+        features(fitPayModel(invs, addDays(i.invoice_date, -1)), { ...i, gst_number: gst.get(i.client) }));
+      assert.ok(refit.length > 0);
+      assert.deepEqual(trainingRows(invs, gst, TODAY).map((r) => r.x), refit);
+    }
+  }
 });

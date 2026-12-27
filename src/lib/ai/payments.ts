@@ -34,6 +34,7 @@ export interface PayClient { id: string; name: string; gst_number?: string }
 const K = 3;
 const DECAY = 0.85;
 const LATE_DAYS = 7;
+const DEFAULT_LATE_RATE = 0.25;
 const DEFAULT_DELAYS = [-2, 0, 0, 1, 3, 5, 8, 12]; // before a business has any payments of its own
 
 interface Sample { d: number; w: number }
@@ -55,16 +56,25 @@ function paidOn(inv: PayInvoice): string | null {
   return inv.paid_at ? dateOf(inv.paid_at) : null;
 }
 
+interface Payment { inv: PayInvoice; paid: string; d: number }
+
+/** Every payment, newest first, with its dates worked out once (parsing them is the slow part). */
+function paymentsNewestFirst(invoices: PayInvoice[]): Payment[] {
+  const out: Payment[] = [];
+  for (const inv of invoices) {
+    const paid = paidOn(inv);
+    if (paid !== null) out.push({ inv, paid, d: daysBetween(inv.due_date, paid) });
+  }
+  return out.sort((a, b) => (a.paid === b.paid ? 0 : b.paid < a.paid ? -1 : 1));
+}
+
 /** Everything known on `asOf`: only payments that had arrived by then. */
 export function fitPayModel(invoices: PayInvoice[], asOf: string): PayModel {
-  const known = invoices
-    .filter((i) => { const p = paidOn(i); return p !== null && p <= asOf; })
-    .sort((a, b) => (paidOn(b)! < paidOn(a)! ? -1 : 1));
   const clients = new Map<string, ClientHistory>();
   const business: number[] = [];
   let late = 0;
-  for (const inv of known) {
-    const d = daysBetween(inv.due_date, paidOn(inv)!);
+  for (const { inv, paid, d } of paymentsNewestFirst(invoices)) {
+    if (paid > asOf) continue;
     business.push(d);
     if (d > LATE_DAYS) late++;
     const h = clients.get(inv.client) ?? { delays: [], amounts: [], late: 0 };
@@ -73,7 +83,7 @@ export function fitPayModel(invoices: PayInvoice[], asOf: string): PayModel {
     if (d > LATE_DAYS) h.late++;
     clients.set(inv.client, h);
   }
-  return { asOf, business, clients, lateRate: business.length ? late / business.length : 0.25 };
+  return { asOf, business, clients, lateRate: business.length ? late / business.length : DEFAULT_LATE_RATE };
 }
 
 /** Weighted mixture of the client's delays (recency-decayed) and the business's. */
@@ -141,6 +151,115 @@ export function predictPayment(model: PayModel, inv: PayInvoice, today: string, 
   };
 }
 
+// ── replaying history ───────────────────────────────────────────────────────
+
+/** First index whose value is >= x in an ascending list. */
+function lowerBound<T>(xs: T[], x: number, value: (t: T) => number): number {
+  let lo = 0, hi = xs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (value(xs[mid]) < x) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+const self = (x: number) => x;
+
+interface ReplayClient {
+  delays: { d: number; seq: number }[]; // by delay; newest first among equals
+  amounts: number[]; // ascending
+  late: number;
+}
+
+/**
+ * The payment model as it stood on each day of the past, moving forwards.
+ *
+ * Gives the same numbers as `fitPayModel` + `pool` + `quantile` for that day,
+ * but adds each payment to sorted lists once instead of refitting and
+ * re-sorting the whole history for every invoice. Sums run in the same order
+ * as the plain version, so results match to the last bit.
+ */
+class Replay {
+  private readonly payments: Payment[];
+  private next: number;
+  private readonly business: number[] = []; // ascending
+  private readonly young = [...DEFAULT_DELAYS]; // business + defaults, used until there are 5 payments
+  private late = 0;
+  private readonly clients = new Map<string, ReplayClient>();
+  private readonly decay: number[] = []; // DECAY ** i
+  private readonly decaySum: number[] = [0]; // sum of the first i
+  private readonly d: Float64Array;
+  private readonly w: Float64Array;
+
+  constructor(invoices: PayInvoice[]) {
+    this.payments = paymentsNewestFirst(invoices);
+    this.next = this.payments.length - 1;
+    const size = 2 * this.payments.length + DEFAULT_DELAYS.length;
+    this.d = new Float64Array(size);
+    this.w = new Float64Array(size);
+  }
+
+  /** Take in payments that had arrived by `asOf`. Days must not go backwards. */
+  advance(asOf: string) {
+    for (; this.next >= 0 && this.payments[this.next].paid <= asOf; this.next--) {
+      const { inv, d } = this.payments[this.next];
+      this.business.splice(lowerBound(this.business, d, self), 0, d);
+      if (this.business.length < 5) this.young.splice(lowerBound(this.young, d, self), 0, d);
+      let c = this.clients.get(inv.client);
+      if (!c) this.clients.set(inv.client, (c = { delays: [], amounts: [], late: 0 }));
+      const seq = c.delays.length;
+      c.delays.splice(lowerBound(c.delays, d, (x) => x.d), 0, { d, seq });
+      c.amounts.splice(lowerBound(c.amounts, inv.total, self), 0, inv.total);
+      if (d > LATE_DAYS) { c.late++; this.late++; }
+      if (this.decay.length <= seq) {
+        this.decay.push(DECAY ** seq);
+        this.decaySum.push(this.decaySum[seq] + this.decay[seq]);
+      }
+    }
+  }
+
+  /** Quantiles of the client's predicted delay. */
+  quantiles(client: string, qs: number[]): number[] {
+    const own = this.clients.get(client)?.delays ?? [];
+    const biz = this.business.length >= 5 ? this.business : this.young;
+    const n = own.length, { d, w } = this;
+    const share = n / (n + K), ownW = this.decaySum[n] || 1, bizW = (1 - share) / biz.length;
+    // Merge the two sorted lists; the client's own delays come first among equals.
+    let size = 0, total = 0;
+    for (let i = 0, j = 0; i < n || j < biz.length; size++) {
+      if (i < n && (j >= biz.length || own[i].d <= biz[j])) {
+        d[size] = own[i].d;
+        w[size] = (share * this.decay[n - 1 - own[i].seq]) / ownW;
+        i++;
+      } else {
+        d[size] = biz[j++];
+        w[size] = bizW;
+      }
+      total += w[size];
+    }
+    return qs.map((q) => {
+      let acc = 0;
+      for (let i = 0; i < size; i++) {
+        acc += w[i];
+        if (acc >= q * total) return d[i];
+      }
+      return d[size - 1];
+    });
+  }
+
+  features(inv: PayInvoice & { gst_number?: string }): number[] {
+    const c = this.clients.get(inv.client);
+    return featureRow({
+      n: c?.delays.length ?? 0,
+      late: c?.late ?? 0,
+      lateRate: this.business.length ? this.late / this.business.length : DEFAULT_LATE_RATE,
+      typical: this.quantiles(inv.client, [0.5])[0],
+      usual: c ? c.amounts[Math.floor(c.amounts.length / 2)] : 0,
+    }, inv);
+  }
+}
+
 // ── late-risk model ─────────────────────────────────────────────────────────
 
 export const FEATURE_NAMES = ["bias", "clientLateRate", "clientTypicalDelay", "newClient", "biggerThanUsual", "longTerms", "noGstin"] as const;
@@ -153,15 +272,24 @@ function median(xs: number[]): number {
   return s.length ? s[Math.floor(s.length / 2)] : 0;
 }
 
+interface ClientFacts { n: number; late: number; lateRate: number; typical: number; usual: number }
+
+function featureRow(c: ClientFacts, inv: PayInvoice & { gst_number?: string }): number[] {
+  const lateRate = (c.late + 2 * c.lateRate) / (c.n + 2);
+  const bigger = c.usual > 0 ? Math.max(-1, Math.min(2, Math.log(inv.total / c.usual))) : 0;
+  const terms = daysBetween(inv.invoice_date, inv.due_date);
+  return [1, lateRate, Math.max(-0.5, Math.min(1.5, c.typical / 20)), c.n < 2 ? 1 : 0, bigger, terms / 30, inv.gst_number ? 0 : 1];
+}
+
 export function features(model: PayModel, inv: PayInvoice & { gst_number?: string }): number[] {
   const h = model.clients.get(inv.client);
-  const n = h?.delays.length ?? 0;
-  const lateRate = ((h?.late ?? 0) + 2 * model.lateRate) / (n + 2);
-  const typical = quantile(pool(model, inv.client), 0.5);
-  const usual = h?.amounts.length ? median(h.amounts) : 0;
-  const bigger = usual > 0 ? Math.max(-1, Math.min(2, Math.log(inv.total / usual))) : 0;
-  const terms = daysBetween(inv.invoice_date, inv.due_date);
-  return [1, lateRate, Math.max(-0.5, Math.min(1.5, typical / 20)), n < 2 ? 1 : 0, bigger, terms / 30, inv.gst_number ? 0 : 1];
+  return featureRow({
+    n: h?.delays.length ?? 0,
+    late: h?.late ?? 0,
+    lateRate: model.lateRate,
+    typical: quantile(pool(model, inv.client), 0.5),
+    usual: h ? median(h.amounts) : 0,
+  }, inv);
 }
 
 const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
@@ -191,13 +319,14 @@ export interface TrainingRow { x: number[]; y: number; date: string }
 export function trainingRows(invoices: PayInvoice[], clientsGst: Map<string, string>, asOf: string): TrainingRow[] {
   const rows: TrainingRow[] = [];
   const sorted = [...invoices].filter((i) => i.status !== "draft" && i.status !== "cancelled").sort((a, b) => (a.invoice_date < b.invoice_date ? -1 : 1));
+  const replay = new Replay(invoices);
   for (const inv of sorted) {
     const paid = paidOn(inv);
     const lateBy = paid && paid <= asOf ? daysBetween(inv.due_date, paid) : daysBetween(inv.due_date, asOf);
     const resolved = (paid && paid <= asOf) || lateBy > LATE_DAYS;
     if (!resolved) continue;
-    const m = fitPayModel(invoices, addDays(inv.invoice_date, -1));
-    rows.push({ x: features(m, { ...inv, gst_number: clientsGst.get(inv.client) }), y: lateBy > LATE_DAYS ? 1 : 0, date: inv.invoice_date });
+    replay.advance(addDays(inv.invoice_date, -1));
+    rows.push({ x: replay.features({ ...inv, gst_number: clientsGst.get(inv.client) }), y: lateBy > LATE_DAYS ? 1 : 0, date: inv.invoice_date });
   }
   return rows;
 }
@@ -244,17 +373,18 @@ export interface Backtest {
  * model is trained on the first 80% of invoices and scored on the rest.
  */
 export function backtest(invoices: PayInvoice[], clientsGst: Map<string, string>, asOf: string): Backtest | null {
-  const paid = invoices.filter((i) => paidOn(i) && paidOn(i)! <= asOf).sort((a, b) => (a.invoice_date < b.invoice_date ? -1 : 1));
+  const paid = invoices.filter((i) => { const p = paidOn(i); return p && p <= asOf; }).sort((a, b) => (a.invoice_date < b.invoice_date ? -1 : 1));
   if (paid.length < 20) return null;
   const tested = paid.slice(Math.floor(paid.length * 0.3)); // the first 30% only builds history
   let errModel = 0, errDue = 0, inside = 0;
+  const replay = new Replay(invoices);
   for (const inv of tested) {
-    const m = fitPayModel(invoices, addDays(inv.invoice_date, -1));
-    const s = pool(m, inv.client);
+    replay.advance(addDays(inv.invoice_date, -1));
+    const [p10, p50, p90] = replay.quantiles(inv.client, [0.1, 0.5, 0.9]);
     const actual = daysBetween(inv.due_date, paidOn(inv)!);
-    errModel += Math.abs(actual - quantile(s, 0.5));
+    errModel += Math.abs(actual - p50);
     errDue += Math.abs(actual);
-    if (actual >= quantile(s, 0.1) && actual <= quantile(s, 0.9)) inside++;
+    if (actual >= p10 && actual <= p90) inside++;
   }
   const rows = trainingRows(invoices, clientsGst, asOf);
   const cut = Math.floor(rows.length * 0.8);
@@ -289,33 +419,42 @@ function rng(seed: number) {
   };
 }
 
-function draw(samples: Sample[], u: number): number {
-  const total = samples.reduce((t, x) => t + x.w, 0);
-  let acc = 0;
+/** An open invoice's possible payment days (counted from today), ready to be drawn from many times. */
+function payDays(samples: Sample[], due: string, today: string) {
+  const days: number[] = [], upTo: number[] = [];
+  const offset = daysBetween(today, due);
+  let total = 0;
   for (const x of samples) {
-    acc += x.w;
-    if (acc >= u * total) return x.d;
+    total += x.w;
+    upTo.push(total);
+    days.push(Math.max(0, offset + x.d));
   }
-  return samples[samples.length - 1].d;
+  return (u: number) => days[Math.min(lowerBound(upTo, u * total, self), days.length - 1)];
 }
 
-const pct = (xs: number[], q: number) => {
-  const s = [...xs].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(q * s.length))] ?? 0;
+/** Value at each quantile. */
+const pcts = (xs: number[], qs: number[]) => {
+  const s = Float64Array.from(xs).sort();
+  return qs.map((q) => s[Math.min(s.length - 1, Math.floor(q * s.length))] ?? 0);
 };
 
 /** Money expected in each of the next `weeks` weeks, simulated 500 times from each client's history. */
 export function forecastCash(model: PayModel, open: PayInvoice[], today: string, weeks = 6, runs = 500): Forecast {
   const r = rng(open.length * 7919 + Number(today.replaceAll("-", "")));
-  const pools = open.map((inv) => ({ inv, s: conditional(pool(model, inv.client), daysBetween(inv.due_date, today)) }));
+  const draws = open.map((inv) => ({
+    total: inv.total,
+    day: inv.status === "payment_pending"
+      ? (u: number) => Math.floor(u * 2)
+      : payDays(conditional(pool(model, inv.client), daysBetween(inv.due_date, today)), inv.due_date, today),
+  }));
   const byWeek: number[][] = Array.from({ length: weeks }, () => []);
   const in30: number[] = [];
   let later = 0;
   for (let k = 0; k < runs; k++) {
     const sums = new Array(weeks).fill(0);
     let month = 0;
-    for (const { inv, s } of pools) {
-      const day = inv.status === "payment_pending" ? Math.floor(r() * 2) : Math.max(0, daysBetween(today, addDays(inv.due_date, draw(s, r()))));
+    for (const inv of draws) {
+      const day = inv.day(r());
       const wk = Math.floor(day / 7);
       if (wk < weeks) sums[wk] += inv.total;
       else later += inv.total / runs;
@@ -324,12 +463,16 @@ export function forecastCash(model: PayModel, open: PayInvoice[], today: string,
     sums.forEach((v, i) => byWeek[i].push(v));
     in30.push(month);
   }
+  const range = (xs: number[]) => {
+    const [p10, p50, p90] = pcts(xs, [0.1, 0.5, 0.9]);
+    return { p10, p50, p90 };
+  };
   return {
     weeks: byWeek.map((xs, i) => ({
-      start: addDays(today, i * 7), p10: pct(xs, 0.1), p50: pct(xs, 0.5), p90: pct(xs, 0.9),
+      start: addDays(today, i * 7), ...range(xs),
       expected: xs.reduce((a, b) => a + b, 0) / xs.length,
     })),
-    next30: { p10: pct(in30, 0.1), p50: pct(in30, 0.5), p90: pct(in30, 0.9) },
+    next30: range(in30),
     later,
     open: open.reduce((s, i) => s + i.total, 0),
   };
